@@ -128,3 +128,10 @@ test('重新匯入: the chosen material is updated (覆蓋, names kept) even if 
   assert.deepEqual(mi.plan(p2, db.materials, m.id).map(r => !!r.target), [false, true]);
   assert.match(mi.prompt({ target: { vendor: 'Vendor-B', model: 'GF-750' } }), /vendor 請填 "Vendor-B"、model 請填 "GF-750"（照抄）/);
 });
+
+test('厚度公差: "±10 %" / "+/-10%" → 10; two values → the first with a warning', () => {
+  const of = v => mi.parse(JSON.stringify({ format: 'tim-material', version: 1, materials: [{ vendor: 'Vendor-B', model: 'GF-750', thickness_tol_pct: v }] })).entries[0];
+  assert.deepEqual([10, '±10 %', '+/-10%', '± 7.5'].map(v => of(v).fields.thickness_tol_pct), [10, 10, 10, 7.5]);
+  assert.equal(of('+10 / -5 %').fields.thickness_tol_pct, 10);
+  assert.match(of('+10 / -5 %').warnings.join(), /厚度公差/);
+});

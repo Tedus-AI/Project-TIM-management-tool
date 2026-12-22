@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { openWithDemo } = require('./helpers');
+const { openWithDemo, fontsSettled } = require('./helpers');
 
 const state = (page, fn, arg) => page.evaluate(fn, arg);
 const item = (page, no) => state(page, n => {
@@ -11,6 +11,7 @@ async function openBom(page) {
   await page.click('.proj-name');
   await page.click('.tab:has-text("TIM 清單")');
   await page.waitForSelector('table.grid');
+  await fontsSettled(page);
 }
 // Cell coordinates: row index in the visible order, column index in the grid model.
 const cell = (page, r, c) => page.locator('[data-cell="' + r + ',' + c + '"]');
@@ -90,7 +91,12 @@ module.exports = [
       await typeInto(4, COL.covered, 'LDO-7172*2, BUCK-8627*4, NEWPART*3');
       const a4 = await item(page, 'A4');
       assert.deepEqual(a4.covered.map(c => [c.part, c.qty]), [['LDO-7172', 2], ['BUCK-8627', 4], ['NEWPART', 3]]);
-      assert.equal(a4.covered[0].power_w, 0.5, 'existing component keeps its power');
+      assert.equal(a4.covered[0].pkg_l, 3, 'existing component keeps its package size');
+      // changing the order moves the data along with the part number
+      const seen = c => [c.part, c.qty, c.refdes, c.pkg_l, c.pkg_w];
+      const before = (await item(page, 'A2')).covered.map(seen);
+      await typeInto(2, COL.covered, 'MIX-1139*2, PLL-4368');
+      assert.deepEqual((await item(page, 'A2')).covered.map(seen), before.slice().reverse());
       await typeInto(0, COL.second, 'Vendor-Q QX-1(short)');
       const a11 = await item(page, 'A1-1');
       assert.deepEqual(a11.sources.map(s => [s.vendor, s.model, s.note, s.status]), [['Vendor-Q', 'QX-1', 'short', 'unknown']]);

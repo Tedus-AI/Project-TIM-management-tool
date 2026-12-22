@@ -79,19 +79,31 @@
 
   /**
    * Merge parsed covered tokens into existing structured entries so extra fields
-   * (RefDes, power, package size) survive a text edit. Same count → match by index
-   * (a rename keeps its data); otherwise match by part name.
+   * (RefDes, package size, allowable load) survive a text edit. An entry is found by its name wherever it
+   * now stands (same part twice: same position first, then same quantity). What is left, with the
+   * same number of entries: the one at the same position was renamed and keeps its data.
+   * The name is the part number, or the RefDes of an entry without one (as formatCovered shows it).
    */
   function mergeCovered(existing, parsed) {
+    const nameField = e => (e.part || !e.refdes ? 'part' : 'refdes');
+    const key = s => String(s || '').trim().toUpperCase();
     const ex = (existing || []).slice();
-    if (ex.length === parsed.length) {
-      return parsed.map((p, i) => Object.assign({}, ex[i], { part: p.part, qty: p.qty }));
-    }
+    const inPlace = ex.length === parsed.length;
     const used = new Set();
-    return parsed.map(p => {
-      const idx = ex.findIndex((e, i) => !used.has(i) && String(e.part).toUpperCase() === p.part.toUpperCase());
-      if (idx >= 0) { used.add(idx); return Object.assign({}, ex[idx], { qty: p.qty }); }
-      return schema.newCovered({ part: p.part, qty: p.qty });
+    const found = parsed.map(() => -1);
+    const pass = test => parsed.forEach((p, i) => {
+      if (found[i] >= 0) return;
+      const j = ex.findIndex((e, n) => !used.has(n) && test(e, p, n, i));
+      if (j >= 0) { used.add(j); found[i] = j; }
+    });
+    const sameName = (e, p) => key(e[nameField(e)]) === key(p.part);
+    if (inPlace) pass((e, p, n, i) => n === i && sameName(e, p));
+    pass((e, p) => sameName(e, p) && Number(e.qty) === p.qty);
+    pass(sameName);
+    if (inPlace) pass((e, p, n, i) => n === i);
+    return parsed.map((p, i) => {
+      const e = ex[found[i]];
+      return e ? Object.assign({}, e, { [nameField(e)]: p.part, qty: p.qty }) : schema.newCovered({ part: p.part, qty: p.qty });
     });
   }
 

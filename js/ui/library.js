@@ -69,7 +69,10 @@
         </div>`)}
         ${!schema.isDispense(m.tim_type) ? sec('m-curve', '壓力–壓縮曲線', html`
           <${TIM.ui.CurvesField} mat=${m} disabled=${ro} onChange=${v => u('pressure_curves', v)} />
-          <div class="form-grid mt12"><${Field} label="曲線出處" class="span-all"><${TextField} value=${m.curve_note} placeholder="例如：規格書 p.2 Deflection vs Pressure 讀圖值" disabled=${ro} onChange=${v => u('curve_note', v)} /></${Field}></div>`,
+          <div class="form-grid mt12">
+            <${Field} label="厚度公差 ±" info=${html`規格書的 Thickness tolerance（例如 ±10%）。過壓判定改用最厚的 pad 計算壓力：T × (1 + 公差)。<br/>空白 = 不計公差，以標稱厚度計算。<br/>壓縮率與最小壓縮率的判定仍用標稱厚度。`}>
+              <${NumField} value=${m.thickness_tol_pct} unit="%" disabled=${ro} onChange=${v => u('thickness_tol_pct', v == null ? null : Math.abs(v))} /></${Field}>
+            <${Field} label="曲線出處" class="span-2"><${TextField} value=${m.curve_note} placeholder="例如：規格書 p.2 Deflection vs Pressure 讀圖值" disabled=${ro} onChange=${v => u('curve_note', v)} /></${Field}></div>`,
           (m.pressure_curves || []).length ? (m.pressure_curves || []).length + ' 個厚度 · 用於 Item 的壓力與過壓判定' : '規格書的 Deflection vs Pressure；用於 Item 的壓力與過壓判定') : null}
         ${sec('m-mech', '機械 / 溫度', html`<div class="form-grid">
           <${Field} label="硬度"><${NumField} value=${m.hardness} disabled=${ro} onChange=${v => u('hardness', v)} /></${Field}>

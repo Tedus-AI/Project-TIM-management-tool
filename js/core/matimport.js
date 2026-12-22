@@ -32,6 +32,8 @@
     { key: 'impedance', label: '熱阻抗', kind: 'num', unit: '°C·cm²/W', hint: 'K·cm²/W 與 °C·cm²/W 相同；°C·in²/W × 6.4516、°C·mm²/W ÷ 100 換算；有多個壓力 / 厚度時取最常用的一組' },
     { key: 'impedance_cond', label: '熱阻抗條件', kind: 'text', hint: '上面那個熱阻抗的壓力與厚度，例如 "@10 psi, 1.0 mm"' },
     { key: 'thickness_options', label: '可用厚度', kind: 'text', hint: '例如 "0.5–5.0 mm（0.5 mm 一級）"' },
+    { key: 'thickness_tol_pct', label: '厚度公差 ±', kind: 'num', unit: '%', abs: true,
+      hint: '片狀材料規格書的 Thickness tolerance，±10 % 填 10；以 mm 或 mil 標示時換算成該厚度的 %；不同厚度的公差不同時填最大的 %，差異寫在 note；上下公差不同時填上公差（偏厚）' },
     { key: 'hardness', label: '硬度', kind: 'num' },
     { key: 'hardness_scale', label: '硬度標準', kind: 'enum', values: schema.HARDNESS_SCALES },
     { key: 'density', label: '密度', kind: 'num', unit: 'g/cm³' },
@@ -137,8 +139,9 @@
   /** One field value → { value } or { warn }. */
   function normalizeValue(f, v) {
     if (f.kind === 'num') {
-      const n = toNum(v);
+      let n = toNum(v);
       if (Number.isNaN(n)) return { warn: '「' + f.label + '」不是數字：' + String(v) };
+      if (f.abs) n = Math.abs(n);   // "+/-10 %"
       const several = typeof v === 'string' && (util.toHalfWidth(v).replace(/,(?=\d{3})/g, '').match(/\d*\.?\d+(?:[eE][-+]?\d+)?/g) || []).length > 1;
       return several ? { value: n, warn: '「' + f.label + '」有好幾個數字，只取第一個：' + String(v) + ' → ' + n } : { value: n };
     }
@@ -306,7 +309,7 @@
       materials: [{
         vendor: 'Vendor-B', model: 'GF-750', tim_type: 'pad', parts: null, color: 'Gray',
         k: 7.5, k_method: 'ASTM D5470', impedance: 0.45, impedance_cond: '@10 psi, 1.0 mm',
-        thickness_options: '0.5–5.0 mm（0.5 mm 一級）', hardness: 45, hardness_scale: 'Shore 00', density: 3.2,
+        thickness_options: '0.5–5.0 mm（0.5 mm 一級）', thickness_tol_pct: 10, hardness: 45, hardness_scale: 'Shore 00', density: 3.2,
         temp_min: -40, temp_max: 200, dielectric_kv_mm: 6, volume_resistivity: '1E13 Ω·cm', dk: 7.1, dk_freq: '1 MHz', absorber_freq: null,
         silicone: 'silicone', outgassing: 'TML 0.12 %', ul94: 'V-0', rohs: true, reach: true, halogen_free: null,
         pressure_curves: [

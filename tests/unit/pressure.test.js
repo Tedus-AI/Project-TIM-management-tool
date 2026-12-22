@@ -46,10 +46,6 @@ test('設計間距 (pedestal → component top) ± tolerance + component height 
   assert.match(calc.compressionCheck(t2, mat, settings).msgs.join('\n'), /9\.85 mm ≥ 厚度 2\.5 mm（DDR）/);
   t2.gap_flat = false;
   assert.equal(calc.compressionCheck(t2, mat, settings).status, 'ok');
-  // per-component thermal thickness
-  const th = calc.thermalEstimate(schema.newItem({ size: { l: 10, w: 10, t: 2.5 }, gap_flat: true, gap_design: { nom: 1 },
-    covered: [schema.newCovered({ h_nom: 1, power_w: 1 }), schema.newCovered({ h_nom: 2, power_w: 1 })] }), mat);
-  near(th.rows[0].R / th.rows[1].R, 2 / 1);   // t_c 2.0 vs 1.0 mm
   // earlier saved format (PCB → pedestal height) converts to the same gaps — one pedestal height, so flat
   const old = schema.normalizeItem({ mech: { nom: 2.7, plus: 0.1, minus: 0.1 }, covered: [{ h_min: 1.1, h_nom: 1.2, h_max: 1.3 }] });
   assert.deepEqual(old.gap_design, { nom: 1.5, plus: 0.1, minus: 0.1 });
@@ -204,4 +200,76 @@ test('projectStats: compression / pressure Fail and Warning counted apart, one p
   ];
   const s = calc.projectStats(p, db);
   assert.deepEqual([s.comp_fail, s.comp_warn, s.comp_issues], [1, 1, 2]);
+});
+
+test('thickness tolerance: the pressure uses the thickest pad, compression stays at the nominal thickness; empty = as before', () => {
+  const soft = f => schema.newMaterial(Object.assign({ pressure_curves: [{ t: 2, points: [[10, 10], [20, 20], [30, 35], [40, 58], [50, 95]] }] }, f));
+  const it = schema.newItem({ size: { l: 15, w: 15, t: 2 }, gap_design: { nom: 1.5, plus: 0.1, minus: 0.1 }, covered: [
+    schema.newCovered({ refdes: 'U1', pkg_l: 15, pkg_w: 15, h_min: 1.1, h_nom: 1.2, h_max: 1.3, p_allow: 40, load_type: 'bga' })] });   // smallest gap 1.3
+  const none = calc.compressionCheck(it, soft(), settings);
+  assert.deepEqual([none.max, none.cPress, none.tMax, none.tol], [35, 35, 2, 0]);
+  near(none.comps[0].pMax.psi, 30); assert.equal(none.status, 'ok');            // 30 of 40 psi = 75 %
+  const thick = calc.compressionCheck(it, soft({ thickness_tol_pct: 10 }), settings);
+  assert.deepEqual([thick.min, thick.nom, thick.max, thick.cStatus], [none.min, none.nom, none.max, none.cStatus], 'compression unchanged');
+  near(thick.cPress, (2.2 - 1.3) / 2.2 * 100);                                   // 40.9 %
+  near(thick.comps[0].pMax.psi, 30 + (40.9091 - 35) / 23 * 10);                  // 32.6 psi
+  near(thick.pressure.psi, thick.comps[0].pMax.psi);
+  assert.equal(thick.pressure.basis, 'exact', 'the curve of the nominal thickness');
+  near(thick.comps[0].force, thick.comps[0].pMax.psi * calc.PSI_PA * 225e-6, 1e-2);
+  assert.equal(thick.status, 'warn');                                            // 81 %
+  assert.match(thick.msgs.join(), /32\.6 psi 達耐壓的 81%.*以最厚 2\.2 mm 計/);
+  assert.equal(thick.comps[0].pMin.psi, none.comps[0].pMin.psi);
+  it.covered[0].p_allow = 31;                                                    // 97 % → 105 %
+  assert.deepEqual([soft(), soft({ thickness_tol_pct: 10 })].map(m => calc.compressionCheck(it, m, settings).status), ['warn', 'error']);
+  // a pad that only touches when it is thick still presses; a typed minus sign means the same ± %
+  const loose = schema.newItem({ size: { l: 15, w: 15, t: 2 }, gap_design: { nom: 2.05 }, covered: [schema.newCovered({ refdes: 'U1', p_allow: 40 })] });
+  assert.equal(calc.compressionCheck(loose, soft(), settings).comps[0].pMax, null);
+  assert.ok(calc.compressionCheck(loose, soft({ thickness_tol_pct: -10 }), settings).comps[0].pMax.psi > 0);
+  assert.equal(schema.normalizeMaterial({ thickness_tol_pct: '10' }).thickness_tol_pct, 10);
+  assert.equal(schema.normalizeMaterial({}).thickness_tol_pct, null);
+});
+
+test('pending: a passing compression with a pressure that could not be judged says so, with the reason', () => {
+  const curve = schema.newMaterial({ pressure_curves: [{ t: 2, points: [[10, 20], [20, 40], [40, 60]] }] });
+  const it = (covered, f) => schema.newItem(Object.assign({ size: { l: 10, w: 10, t: 2 }, gap_design: { nom: 1.4 }, covered: covered.map(c => schema.newCovered(c)) }, f));
+  const of = (item, m) => { const cc = calc.compressionCheck(item, m, settings); return [cc.status, cc.pending]; };
+  const spec = { refdes: 'A', p_allow: 100 };
+  assert.deepEqual(of(it([spec]), curve), ['ok', '']);
+  assert.deepEqual(of(it([spec]), schema.newMaterial()), ['ok', '材料無曲線']);
+  assert.deepEqual(of(it([spec]), null), ['ok', '未連結材料']);
+  assert.deepEqual(of(it([spec, { refdes: 'B' }]), curve), ['ok', '未填元件耐壓（B）'], 'names the component when others are judged');
+  assert.deepEqual(of(it([{ refdes: 'B' }, { refdes: 'C', p_allow: 5, p_unit: 'N' }], { size: { l: null, w: 10, t: 2 } }), curve), ['ok', '未填元件耐壓（B）；缺封裝尺寸（C）']);
+  assert.deepEqual(of(it([]), curve), ['ok', '沒有覆蓋元件']);
+  // not judged on purpose, or nothing to judge
+  assert.deepEqual(of(it([{ refdes: 'E', load_type: 'epad' }]), curve), ['ok', '']);
+  assert.deepEqual(of(it([{ refdes: 'E', load_type: 'epad' }]), null), ['ok', '']);
+  assert.deepEqual(of(it([{ refdes: 'A' }], { gap_design: { nom: 2.5 } }), curve), ['error', ''], 'no contact → no pressure');
+  assert.deepEqual(of(it([], { gap_design: { nom: 2.5 } }), curve), ['error', '']);
+  assert.deepEqual(of(it([spec], { tim_type: 'grease' }), schema.newMaterial({ tim_type: 'grease' })), ['na', '']);
+  // missing gap data
+  assert.deepEqual(of(it([spec], { gap_design: {} }), curve), ['na', '缺間隙資料']);
+  assert.deepEqual(of(it([spec], { size: { l: 1, w: 1, t: null } }), curve), ['na', '缺厚度 T']);
+  assert.deepEqual(of(it([spec], { gap_design: {}, gap: { min: null, nom: null, max: 1.5 } }), curve), ['ok', '缺最小間隙']);
+});
+
+test('project numbers: pressure not judged is counted whatever the compression says; one line per Item in the checks', () => {
+  const db = schema.newDb();
+  const bare = schema.newMaterial({ vendor: 'Vendor-B', model: 'GF-750' });
+  db.materials[bare.id] = bare; db.materials[mat.id] = mat;
+  const p = schema.newProject({ name: 'X' }, 'u', db.settings);
+  const pad = (no, m, extra) => schema.newItem(Object.assign({ item_no: no, location_id: p.locations[0].id, material_id: m.id, size: { l: 12, w: 12, t: 1 }, gap_design: { nom: 0.5 } }, extra));
+  const two = [schema.newCovered({ refdes: 'U1', p_allow: 100 }), schema.newCovered({ refdes: 'U2', p_allow: 100 })];
+  p.items = [
+    pad('OK', mat, { covered: two }),
+    pad('P1', bare, { covered: two }),                                  // compression fine, no curve
+    pad('P2', bare, { covered: two, gap_design: { nom: 0.95 } }),       // compression Fail and no curve
+    pad('P3', mat, { covered: two, gap_design: {} }),                   // no gap
+    pad('OLD', bare, { covered: two, status: 'obsolete' }),
+    pad('G', schema.newMaterial(), { material_id: null, tim_type: 'grease' }),
+  ];
+  const s = calc.projectStats(p, db);
+  assert.deepEqual([s.comp_fail, s.comp_warn, s.pressure_pending], [1, 0, 3]);
+  const lines = calc.projectChecks(p, db).filter(c => c.code === 'pressure_na');
+  assert.deepEqual(lines.map(c => c.msg), ['P1：壓力未判定 — 材料無曲線', 'P2：壓力未判定 — 材料無曲線']);
+  assert.ok(calc.projectChecks(p, db).some(c => c.code === 'no_gap' && c.item_no === 'P3' && /無法檢核壓縮率與壓力/.test(c.msg)));
 });

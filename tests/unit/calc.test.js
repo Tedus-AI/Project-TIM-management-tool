@@ -48,25 +48,14 @@ test('compression check: ok / warn / error', () => {
   void p;
 });
 
-test('thermal estimate: R = t_c·1000/(k·A), ΔT = P·R, effective area', () => {
-  const { mat } = mkDb();
-  const it = schema.newItem({
-    material_id: mat.id, size: { l: 11, w: 11, t: 2 }, gap: { nom: 1.6 },
-    covered: [schema.newCovered({ part: 'U1', power_w: 3 }), schema.newCovered({ part: 'U2', power_w: 2, pkg_l: 5, pkg_w: 5 })],
-  });
-  const th = calc.thermalEstimate(it, mat);
-  assert.equal(th.t_c, 1.6);
-  assert.equal(th.t_src, 'gap');
-  const R121 = 1.6 * 1000 / (7.5 * 121);
-  assert.ok(Math.abs(th.R_pad - R121) < 1e-9);
-  assert.ok(Math.abs(th.rows[0].dT - 3 * R121) < 1e-9);
-  const R25 = 1.6 * 1000 / (7.5 * 25);              // pad 121 mm² > package 25 mm²
-  assert.ok(Math.abs(th.rows[1].R - R25) < 1e-9);
-  assert.ok(Math.abs(th.dt_max - Math.max(3 * R121, 2 * R25)) < 1e-9);
-
-  const noMat = calc.thermalEstimate(schema.newItem({ size: { l: 1, w: 1, t: 1 } }), null);
-  assert.equal(noMat.R_pad, null);
-  assert.equal(noMat.t_src, 'thickness');
+test('no thermal estimate: power never makes a check; power_w / top_pct of older databases are kept as stored', () => {
+  const { db, p, mat } = mkDb();
+  p.items = [schema.newItem({ item_no: 'H1', material_id: mat.id, size: { l: 5, w: 5, t: 2 }, gap: { min: 1.5, nom: 1.6, max: 1.7 },
+    covered: [Object.assign(schema.newCovered({ part: 'U1' }), { power_w: 80, top_pct: 90 })] })];
+  assert.deepEqual(calc.projectChecks(p, db).filter(c => /溫升|熱阻/.test(c.msg)), []);
+  assert.equal('power_w' in schema.newCovered(), false);
+  const c = schema.normalizeDb(JSON.parse(JSON.stringify(db))).projects[p.id].items[0].covered[0];
+  assert.deepEqual([c.part, c.power_w, c.top_pct], ['U1', 80, 90]);
 });
 
 test('source risk', () => {
@@ -137,15 +126,8 @@ test('where-used and search', () => {
   assert.equal(calc.searchItems(db, '').length, 0);
 });
 
-test('top-side fraction scales the heat through the TIM; compression rounding', () => {
+test('compression rounding', () => {
   const { mat } = mkDb();
-  const it = schema.newItem({ material_id: mat.id, size: { l: 10, w: 10, t: 2 }, gap: { nom: 1.6 },
-    covered: [schema.newCovered({ part: 'PA', power_w: 10, top_pct: 20 }), schema.newCovered({ part: 'FPGA', power_w: 10 })] });
-  const th = calc.thermalEstimate(it, mat);
-  const R = 1.6 * 1000 / (7.5 * 100);
-  assert.ok(Math.abs(th.rows[0].power - 2) < 1e-9);
-  assert.ok(Math.abs(th.rows[0].dT - 2 * R) < 1e-9);
-  assert.ok(Math.abs(th.rows[1].dT - 10 * R) < 1e-9, 'blank fraction = 100 %');
   assert.equal(calc.compressionAt(3, 2.7), 10);
   const cc = calc.compressionCheck(schema.newItem({ size: { l: 1, w: 1, t: 3 }, gap: { min: 2.3, nom: 2.5, max: 2.7 } }), mat, schema.newDb().settings);
   assert.equal(cc.status, 'ok', '10 % at the minimum is not a warning');

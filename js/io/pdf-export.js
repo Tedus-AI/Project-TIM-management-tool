@@ -147,6 +147,7 @@
       tile('第二來源未承認', s.unverified, '', '有列出但尚未承認', warn(s.unverified)),
       tile('壓縮 / 壓力 Fail', s.comp_fail, 'Item', '壓縮不足、未接觸或壓力超過元件耐壓', s.comp_fail ? '#C0392B' : '#1E8E4E'),
       tile('壓縮 / 壓力 Warning', s.comp_warn, 'Item', '壓力達耐壓 ' + (db.settings.pressure_warn_pct || 80) + '% 以上或超出材料曲線', warn(s.comp_warn)),
+      tile('壓力未判定', s.pressure_pending, 'Item', '缺材料曲線、元件耐壓或間隙資料', s.pressure_pending ? '#2357A7' : '#1E8E4E'),
       tile('位置圖放置', p.views.length ? s.placed + '/' + s.qty_total : '—', p.views.length ? 'pcs' : '', p.views.length ? p.views.length + ' 張位置圖' : '尚未建立位置圖'),
     ].join('');
     return `<div style="display:flex;gap:22px;height:100%">
@@ -170,10 +171,9 @@
     const X = TIM.xlsxExport;
     const B = TIM.ui.bomInternals;
     const cols = TIM.ui.bomExportColumns(hide);
-    const dtWarn = db.settings.dt_warn || 10;
     const items = calc.orderedItems(p).filter(it => it.status !== 'obsolete');
     const flat = [];
-    p.locations.forEach(loc => items.filter(it => it.location_id === loc.id).forEach(it => flat.push({ loc, it, ctx: B.rowCtx(it, db, dtWarn) })));
+    p.locations.forEach(loc => items.filter(it => it.location_id === loc.id).forEach(it => flat.push({ loc, it, ctx: B.rowCtx(it, db) })));
     const raw = [86].concat(cols.map(c => c.width || 100));
     const total = raw.reduce((a, b) => a + b, 0);
     const fs = total > 2000 ? 7 : total > 1500 ? 8 : 9;          // many 欄位 groups shown → smaller type
@@ -254,10 +254,12 @@
     const uW = [18, 26, 14, 42];
     const uHead = '<tr>' + th('Vendor', 'left') + th('Model', 'left') + th('每台用量') + th('Items', 'left') + '</tr>';
     const uRows = usage.map(u => '<tr>' + td(esc(u.vendor)) + td(esc(u.model)) + td(esc(u.usage || '—'), 'text-align:right;font-family:' + MONO) + td(esc(u.items.join(', ')), 'font-family:' + MONO) + '</tr>');
-    const comp = calc.orderedItems(p).filter(it => it.status !== 'obsolete').map(it => {
+    const all = calc.orderedItems(p).filter(it => it.status !== 'obsolete').map(it => {
       const mat = calc.materialOf(db, it);
       return { it, eff: calc.effective(it, mat), cc: calc.compressionCheck(it, mat, db.settings), loc: calc.locationOf(p, it) };
-    }).filter(r => r.cc.status !== 'na');
+    });
+    const comp = all.filter(r => r.cc.status !== 'na');
+    const pending = all.filter(r => r.cc.pending).length;
     const STATUS = { ok: ['OK', '#1E8E4E', '#E7F5EC'], warn: ['Warning', '#B7791F', '#FFF4DB'], error: ['Fail', '#C0392B', '#FDECEA'] };
     const judge = st => { const [label, color, bg] = STATUS[st]; return td(label, `text-align:center;font-weight:700;color:${color};background:${bg}`); };
     const muted = t => td(esc(t), `text-align:center;color:${INK3}`);
@@ -283,10 +285,10 @@
           pr = c.ratio != null && c.allow ? `<b>${v}</b> / ${util.fmt(c.allow.psi, 1)}（${util.fmt(c.ratio, 0)}%）` : `<b>${v}</b>` + (c.pNote ? `<span style="color:${INK3}">（${esc(c.exempt ? '規格不需' : c.pNote)}）</span>` : '');
         } else if (c) pr = '—' + (c.pNote ? `<span style="color:${INK3}">（${esc(c.pNote)}）</span>` : '');
         else pr = r.cc.pressure ? (r.cc.pressure.beyond ? '> ' : '') + util.fmt(r.cc.pressure.psi, 1) : '—';
-        const pj = !c ? muted('未判定') : c.exempt ? td('不檢核', `text-align:center;color:${INK3};background:#F1F3F6`) : c.status === 'na' ? muted('未判定') : judge(c.status);
+        const pj = !c ? muted(r.cc.pending ? '未判定' : '未受壓') : c.exempt ? td('不檢核', `text-align:center;color:${INK3};background:#F1F3F6`) : c.status === 'na' ? muted(c.pending ? '未判定' : c.pNote) : judge(c.status);
         cRows.push('<tr>' + td(esc(r.it.item_no), 'font-weight:700;text-align:center') + td(esc(r.loc ? r.loc.name : '')) +
           td(name, 'font-family:' + MONO) +
-          td(esc([r.eff.vendor, r.eff.model].filter(Boolean).join(' '))) + td(f(r.it.size.t), 'text-align:right') +
+          td(esc([r.eff.vendor, r.eff.model].filter(Boolean).join(' '))) + td(f(r.it.size.t) + (r.cc.tol ? ` ±${util.fmt(r.cc.tol)}%` : ''), 'text-align:right') +
           td([g.min, g.nom, g.max].map(f).join(' / '), 'text-align:center') +
           td(`<span style="${low ? 'color:#C0392B;font-weight:700' : ''}">${f1(min)}</span> ~ ${f1(max)}`, 'text-align:center') +
           td(pr, 'text-align:right') +
@@ -295,7 +297,7 @@
     });
     const blocks = [
       want.usage ? { title: '材料用量彙總', sub: "每台用量（不含停用 Item）：片狀 = Σ Q'ty（pcs）；點膠類 = Σ Q'ty × 點膠量（g / cc）", widths: uW, head: uHead, rows: uRows, empty: '尚無 Item。' } : null,
-      want.compression ? { title: '壓縮率與壓力檢核', sub: '每顆覆蓋元件一列。C = (T − g) / T × 100%；C min 用最大間隙、C max 用最小間隙；間隙 = 設計間距 ± 公差 + 元件高度公差（或手動輸入）。壓縮判定：C min 低於最小壓縮率（預設 10%）→ Fail（接觸可能不足）。壓力 = 材料壓力–壓縮曲線在 C max 的值 / 元件規格（耐壓）（比例）；壓力判定：> 100% → Fail、≥ ' + (db.settings.pressure_warn_pct || 80) + '% → Warning；受壓類型 E-PAD / QFN / LGA / 引腳 → 不檢核（壓力只顯示）；未判定 = 缺規格或材料曲線', widths: cW, head: cHead, rows: cRows, empty: '尚無填寫設計間隙的 Item。' } : null,
+      want.compression ? { title: '壓縮率與壓力檢核', sub: (pending ? '壓力未判定 ' + pending + ' 項（缺材料曲線、元件耐壓或間隙資料）。' : '') + '每顆覆蓋元件一列。C = (T − g) / T × 100%；C min 用最大間隙、C max 用最小間隙；間隙 = 設計間距 ± 公差 + 元件高度公差（或手動輸入）。壓縮判定：C min 低於最小壓縮率（預設 10%）→ Fail（接觸可能不足）。壓力 = 材料壓力–壓縮曲線在最緊時（間隙最小、pad 最厚 = T × (1 + 厚度公差)）的值 / 元件規格（耐壓）（比例）；壓力判定：> 100% → Fail、≥ ' + (db.settings.pressure_warn_pct || 80) + '% → Warning；受壓類型 E-PAD / QFN / LGA / 引腳 → 不檢核（壓力只顯示）；未判定 = 缺規格或材料曲線', widths: cW, head: cHead, rows: cRows, empty: '尚無填寫設計間隙的 Item。' } : null,
     ].filter(Boolean);
     const pages = [];
     let cur = '', room = BODY_H;

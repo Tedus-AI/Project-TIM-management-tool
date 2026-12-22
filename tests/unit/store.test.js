@@ -131,11 +131,11 @@ test('corrupt or foreign file → read-only, never overwritten', async () => {
   addProject(a, 'X');
   await a.flush();
   file.file.text = '{"thermal_reports": {}}';
-  a.mutateDb(db => { db.settings.dt_warn = 5; }, { settings: true });
+  a.mutateDb(db => { db.settings.pressure_warn_pct = 75; }, { settings: true });
   await a.flush();
   assert.equal(a.readonly, true);
   assert.equal(file.file.text, '{"thermal_reports": {}}');
-  assert.equal(a.mutateDb(db => { db.settings.dt_warn = 6; }, { settings: true }), false);
+  assert.equal(a.mutateDb(db => { db.settings.pressure_warn_pct = 70; }, { settings: true }), false);
 });
 
 test('edit during an in-flight save is not lost and does not clobber remote edits', async () => {
@@ -356,4 +356,148 @@ test('schema version 3 (released archive): older files open, newer ones are refu
   const v2 = JSON.parse(merge.serializeDb(schema.newDb()));
   delete v2.released; v2.schema_version = 2;
   assert.deepEqual(schema.normalizeDb(v2).released, {}, 'a version 2 file gets an empty archive');
+});
+
+// ───────────── undo with several people on one file ─────────────
+
+/** Library with X and Y on disk, opened by two clients. */
+async function twoLibraries() {
+  const file = memFile('');
+  const a = await open(file, 'alice');
+  const X = schema.newMaterial({ vendor: 'Vendor-A', model: 'X' }), Y = schema.newMaterial({ vendor: 'Vendor-A', model: 'Y' });
+  a.mutateMaterials(m => { m[X.id] = X; m[Y.id] = Y; }, { touched: [X.id, Y.id] });
+  await a.flush();
+  const b = await open(file, 'bob');
+  return { file, a, b, x: X.id, y: Y.id, disk: () => JSON.parse(file.file.text) };
+}
+const setK = (st, id, k) => st.mutateMaterials(m => { m[id].k = k; }, { touched: [id] });
+
+test('library undo only takes back our own edit, not what others changed, added or deleted meanwhile', async () => {
+  const { a, b, x, y, disk } = await twoLibraries();
+  const W = schema.newMaterial({ vendor: 'Vendor-A', model: 'W' });
+  a.mutateMaterials(m => { m[W.id] = W; }, { touched: [W.id] });
+  await a.flush();
+  setK(a, x, 3); await a.flush();
+  await b.syncCheck();
+  const Z = schema.newMaterial({ vendor: 'Vendor-B', model: 'Z' });
+  b.mutateMaterials(m => { m[y].k = 9; m[Z.id] = Z; delete m[W.id]; }, { touched: [y, Z.id], deleted: [W.id] });
+  await b.flush();
+  await a.syncCheck();
+  assert.equal(a.db.materials[y].k, 9);
+
+  assert.equal(a.undo('lib'), true);
+  await a.flush();
+  assert.equal(disk().materials[x].k, null, 'our own edit is undone');
+  assert.equal(disk().materials[y].k, 9, 'their edit stays');
+  assert.ok(disk().materials[Z.id], 'their new material stays');
+  assert.ok(!disk().materials[W.id], 'what they deleted does not come back');
+  assert.equal(a.redo('lib'), true);
+  await a.flush();
+  assert.deepEqual([disk().materials[x].k, disk().materials[y].k, !!disk().materials[Z.id], !!disk().materials[W.id]], [3, 9, true, false]);
+  assert.equal(a.conflicts.length, 0);
+});
+
+test('library undo after a save that merged someone else\'s changes keeps them too', async () => {
+  const { a, b, x, y, disk } = await twoLibraries();
+  setK(b, y, 9); await b.flush();
+  setK(a, x, 3); await a.flush();            // not synced before: this save takes the merge path
+  a.undo('lib'); await a.flush();
+  assert.deepEqual([disk().materials[x].k, disk().materials[y].k], [null, 9]);
+  assert.equal(a.conflicts.length, 0);
+});
+
+test('library undo: a material someone else edited after us keeps their version, and the step that would do nothing is dropped', async () => {
+  const { a, b, x, y, disk } = await twoLibraries();
+  setK(a, y, 5); await a.flush();
+  setK(a, x, 3); await a.flush();
+  await b.syncCheck();
+  setK(b, x, 7); await b.flush();
+  await a.syncCheck();
+  assert.equal(a.undo('lib'), true);          // straight to the edit of Y
+  await a.flush();
+  assert.deepEqual([disk().materials[x].k, disk().materials[y].k], [7, null]);
+});
+
+test('library undo does not mark records as edited when only their rev moved on', async () => {
+  const { a, b, x, y, disk } = await twoLibraries();
+  setK(a, x, 3); setK(a, y, 5);
+  await a.flush();
+  await b.syncCheck();
+  setK(b, x, 7); await b.flush();             // alice has not seen this yet
+  a.undo('lib');                              // takes back Y only
+  await a.flush();
+  assert.deepEqual([disk().materials[x].k, disk().materials[y].k], [7, null]);
+  assert.equal(a.conflicts.length, 0, 'no false conflict on X');
+});
+
+test('contacts undo keeps what others changed', async () => {
+  const file = memFile('');
+  const a = await open(file, 'alice');
+  const f = schema.newContactOrg({ kind: 'factory', name: '甲廠' }), g = schema.newContactOrg({ kind: 'supplier', name: 'Vendor-A' });
+  a.mutateContacts(c => { c[f.id] = f; c[g.id] = g; }, { touched: [f.id, g.id] });
+  await a.flush();
+  const b = await open(file, 'bob');
+  a.mutateContacts(c => { c[f.id].note = 'mine'; }, { touched: [f.id] }); await a.flush();
+  await b.syncCheck();
+  b.mutateContacts(c => { c[g.id].note = 'theirs'; }, { touched: [g.id] }); await b.flush();
+  await a.syncCheck();
+  a.undo('ct'); await a.flush();
+  const disk = JSON.parse(file.file.text).contacts;
+  assert.deepEqual([disk[f.id].note || '', disk[g.id].note], ['', 'theirs']);
+});
+
+/** Backend whose next write waits until release() — to act while a save is on its way. */
+function slowWrites(file) {
+  let gate = null;
+  const be = file.backend(), write = be.write;
+  be.write = async t => { if (gate) await gate.p; return write(t); };
+  return { be, hold() { let r; const p = new Promise(x => { r = x; }); gate = { p }; return () => { gate = null; r(); }; } };
+}
+const tick = () => new Promise(r => setTimeout(r, 5));
+
+test('undo while a save is on its way: the next save does not take our own project for someone else\'s', async () => {
+  for (const merging of [false, true]) {
+    const file = memFile('');
+    const slow = slowWrites(file);
+    const a = createStore({ saveDelay: 1e6 });
+    a.setUser('alice'); a.attach(slow.be, schema.newDb());
+    const pid = addProject(a, 'P');
+    await a.flush();
+    for (const v of ['1', '2']) { a.mutateProject(pid, p => { p.note = v; }); await a.flush(); }
+    if (merging) { const c = await open(file, 'carol'); addProject(c, 'Other'); await c.flush(); }
+    const release = slow.hold();
+    a.mutateProject(pid, p => { p.note = '3'; });
+    const saving = a.saveNow();
+    await tick();
+    a.undo('p:' + pid); a.undo('p:' + pid);
+    release();
+    await saving;
+    const onDisk = () => JSON.parse(file.file.text);
+    assert.equal(a._debug().base.projects[pid], onDisk().projects[pid].rev, 'base = the rev that was written (merging: ' + merging + ')');
+    const b = await open(file, 'bob');
+    addProject(b, 'P2'); await b.flush();
+    await a.flush();
+    assert.equal(a.conflicts.length, 0, 'no conflict with ourselves (merging: ' + merging + ')');
+    assert.deepEqual(Object.values(onDisk().projects).map(p => p.name).sort(), merging ? ['Other', 'P', 'P2'] : ['P', 'P2']);
+    assert.equal(onDisk().projects[pid].note, '1');
+  }
+});
+
+test('a project created while a save is on its way is not reported as restored', async () => {
+  const file = memFile('');
+  const slow = slowWrites(file);
+  const a = createStore({ saveDelay: 1e6 });
+  a.setUser('alice'); a.attach(slow.be, schema.newDb());
+  addProject(a, 'P1');
+  const release = slow.hold();
+  const saving = a.saveNow();
+  await tick();
+  addProject(a, 'P2');
+  release();
+  await saving;
+  const b = await open(file, 'bob');
+  addProject(b, 'P3'); await b.flush();
+  await a.flush();
+  assert.equal(a.conflicts.length, 0);
+  assert.deepEqual(Object.values(JSON.parse(file.file.text).projects).map(p => p.name).sort(), ['P1', 'P2', 'P3']);
 });

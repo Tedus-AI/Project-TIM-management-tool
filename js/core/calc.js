@@ -47,12 +47,8 @@
     return Math.round((t - g) / t * 100 * 1e4) / 1e4;   // 4 decimals: (3-2.7)/3 must be exactly 10 %
   }
 
-  /** Heat through the TIM for one component: power × top-side fraction (blank fraction = 100 %). */
-  function timPower(c) {
-    if (!c || !fin(c.power_w)) return null;
-    const f = fin(c.top_pct) ? c.top_pct : 100;
-    return c.power_w * f / 100;
-  }
+  /** Thickness tolerance of a material (± %, sheet materials); empty = 0. */
+  const thicknessTol = mat => (mat && fin(mat.thickness_tol_pct) ? Math.abs(mat.thickness_tol_pct) : 0);
 
   /**
    * Minimum compression (contact) for an item: item override (manual) → generic default for the TIM type
@@ -212,20 +208,28 @@
    * Gap / compression / pressure check for one item.
    *  - compression C = (T − g) / T: C_min uses the largest gap, C_max the smallest; C_min below the minimum
    *    (item override → generic 10 %) or ≤ 0 (no contact) → error (Fail)
-   *  - pressure: per covered component, from the material's deflection curves at C_max, against the
-   *    component's allowable load: > 100 % → error (Fail), ≥ settings.pressure_warn_pct → warn
+   *  - pressure: per covered component, from the material's deflection curves at the tightest fit (smallest gap,
+   *    thickest pad: T + the material's thickness tolerance → cPress), against the component's allowable load:
+   *    > 100 % → error (Fail), ≥ settings.pressure_warn_pct → warn. The curve is the one of the nominal T; the
+   *    compression figures and their judgement stay at the nominal T.
    * status: 'na' (no data), 'ok', 'warn', 'error' (compression and pressure); cStatus: compression alone.
+   * pending: '' or why the pressure could not be judged (short text). status 'ok' with pending set means only
+   *    the compression is known to be fine — show it as 壓力未判定, never as a plain OK.
    * comps: per-component rows — gap, compression (cMin / cNom / cMax, cStatus), pressure (pMin / pMax, allow, ratio,
-   * status = the pressure judgement; exempt = 受壓類型 not judged; pNote = why it was not judged, short).
+   * status = the pressure judgement; exempt = 受壓類型 not judged; pNote = why it was not judged, short;
+   * pending = it should have been judged: not exempt, and the pad does press on it).
    */
   function compressionCheck(item, mat, settings) {
     // msgs: warning / error texts; levels[i] is the level of msgs[i] ('warn' | 'error'); notes: informational
-    const out = { min: null, nom: null, max: null, rec: null, status: 'na', cStatus: 'na', msgs: [], levels: [], notes: [], gap: null, comps: [], pressure: null };
+    const out = { min: null, nom: null, max: null, rec: null, status: 'na', cStatus: 'na', msgs: [], levels: [], notes: [], gapNotes: [], gap: null, comps: [], pressure: null,
+      tol: 0, tMax: null, cPress: null, pending: '' };
     const flag = (level, text) => { out.status = worse(out.status, level); out.msgs.push(text); out.levels.push(level); };
     if (!item || schema.isDispense((mat && mat.tim_type) || item.tim_type)) return out;
     const t = item.size && item.size.t;
     const gi = out.gap = gapInfo(item);
-    if (!fin(t) || !gi.source) return out;
+    if (!fin(t) || !gi.source) { out.pending = fin(t) ? '缺間隙資料' : '缺厚度 T'; return out; }
+    out.tol = thicknessTol(mat);
+    out.tMax = out.tol ? r4(t * (1 + out.tol / 100)) : t;
     out.max = fin(gi.min) ? compressionAt(t, gi.min) : null;
     out.min = fin(gi.max) ? compressionAt(t, gi.max) : null;
     out.nom = fin(gi.nom) ? compressionAt(t, gi.nom) : null;
@@ -250,35 +254,38 @@
     };
 
     const hasCurve = curveSet(mat).length > 0;
-    out.pressure = fin(out.max) ? pressureAt(mat, t, out.max) : null;
+    const tolTxt = out.tol ? '（以最厚 ' + util.fmt(out.tMax, 3) + ' mm 計）' : '';
+    out.cPress = fin(gi.min) ? compressionAt(out.tMax, gi.min) : null;
+    out.pressure = fin(out.cPress) ? pressureAt(mat, t, out.cPress) : null;
     out.comps = gi.comps.map(x => {
       const row = { id: x.id, part: x.c.part, refdes: x.c.refdes, h: x.h, gap: { min: x.min, nom: x.nom, max: x.max },
         cMin: fin(x.max) ? compressionAt(t, x.max) : null, cNom: fin(x.nom) ? compressionAt(t, x.nom) : null, cMax: fin(x.min) ? compressionAt(t, x.min) : null,
-        pMin: null, pMax: null, area: contactArea(item, x.c), force: null, allow: null, ratio: null, status: 'na', msg: '',
-        loadType: x.c.load_type || '', exempt: false, cStatus: 'na', pNote: '' };
+        cPress: fin(x.min) ? compressionAt(out.tMax, x.min) : null, pMin: null, pMax: null, area: contactArea(item, x.c), force: null, allow: null, ratio: null, status: 'na', msg: '',
+        loadType: x.c.load_type || '', exempt: false, cStatus: 'na', pNote: '', pending: false };
       row.cStatus = cJudge(row.cMin, row.cMax);
       // 受壓類型: E-PAD / QFN / LGA / leaded → the pressure is computed and shown, the allowable load is not judged
       const lt = schema.loadType(x.c.load_type);
       row.exempt = !!(lt && !lt.check);
       row.allow = row.exempt ? null : allowPsi(x.c, row.area);
-      if (fin(row.cMax) && row.cMax > 0) row.pMax = pressureAt(mat, t, row.cMax);
+      const pressed = fin(row.cPress) && row.cPress > 0;
+      if (pressed) row.pMax = pressureAt(mat, t, row.cPress);
       if (fin(row.cMin) && row.cMin > 0) row.pMin = pressureAt(mat, t, row.cMin);
       if (row.pMax) row.force = forceN(row.pMax.psi, row.area);
       const name = [x.c.part, x.c.refdes].filter(Boolean).join(' ') || '元件';
       if (lt && lt.check && !row.allow) row.msg = lt.short + ' 需檢核耐壓：請填元件規格書的 max static load';
       else if (row.allow && row.allow.needsArea) row.msg = '耐壓以力表示，需要封裝尺寸（L × W）才能換算壓力';
-      else if (row.allow && !row.pMax && fin(row.cMax) && row.cMax > 0) row.msg = hasCurve ? '' : '材料沒有壓力–壓縮曲線，無法判定是否過壓';
+      else if (row.allow && !row.pMax && pressed) row.msg = hasCurve ? '' : '材料沒有壓力–壓縮曲線，無法判定是否過壓';
       else if (row.allow && row.pMax && fin(row.allow.psi)) {
         row.ratio = r4(row.pMax.psi / row.allow.psi * 100);
         if (row.ratio > 100) {
           row.status = 'error';
-          row.msg = name + '：壓力' + (row.pMax.beyond ? ' > ' : ' ') + util.fmt(row.pMax.psi, 1) + ' psi 超過耐壓 ' + util.fmt(row.allow.psi, 1) + ' psi';
+          row.msg = name + '：壓力' + (row.pMax.beyond ? ' > ' : ' ') + util.fmt(row.pMax.psi, 1) + ' psi 超過耐壓 ' + util.fmt(row.allow.psi, 1) + ' psi' + tolTxt;
         } else if (row.pMax.beyond) {
           row.status = 'warn';
-          row.msg = name + '：壓縮 ' + util.fmt(row.cMax, 1) + '% 超出材料曲線範圍（> ' + util.fmt(row.pMax.psi, 1) + ' psi），無法確認是否過壓';
+          row.msg = name + '：壓縮 ' + util.fmt(row.cPress, 1) + '% 超出材料曲線範圍（> ' + util.fmt(row.pMax.psi, 1) + ' psi），無法確認是否過壓' + tolTxt;
         } else if (row.ratio >= warnPct) {
           row.status = 'warn';
-          row.msg = name + '：壓力 ' + util.fmt(row.pMax.psi, 1) + ' psi 達耐壓的 ' + util.fmt(row.ratio, 0) + '%（≥ ' + warnPct + '%）';
+          row.msg = name + '：壓力 ' + util.fmt(row.pMax.psi, 1) + ' psi 達耐壓的 ' + util.fmt(row.ratio, 0) + '%（≥ ' + warnPct + '%）' + tolTxt;
         } else row.status = 'ok';
       }
       if (row.status === 'error' || row.status === 'warn') flag(row.status, row.msg);
@@ -286,57 +293,26 @@
       // why the pressure was not judged (short, for tables)
       if (row.exempt) row.pNote = '不檢核（' + lt.short + '）';
       else if (row.status === 'na') {
-        row.pNote = !(fin(row.cMax) && row.cMax > 0) ? '未受壓' : !mat ? '未連結材料' : !hasCurve ? '材料無曲線'
+        row.pending = pressed || !fin(row.cPress);
+        row.pNote = !fin(row.cPress) ? '缺最小間隙' : !pressed ? '未受壓' : !mat ? '未連結材料' : !hasCurve ? '材料無曲線'
           : !row.allow ? '未填規格' : row.allow.needsArea ? '缺封裝尺寸' : '';
       }
       return row;
     });
     if (gi.source === 'stack' && gi.ref !== null) {
-      (item.covered || []).filter(c => !heightRange(c)).forEach(c => out.notes.push(([c.part, c.refdes].filter(Boolean).join(' ') || '元件') + '：未填元件高度，視為與基準元件同高、不含元件公差'));
+      (item.covered || []).filter(c => !heightRange(c)).forEach(c => out.gapNotes.push(([c.part, c.refdes].filter(Boolean).join(' ') || '元件') + '：未填元件高度，視為與基準元件同高、不含元件公差'));
+      out.notes = out.notes.concat(out.gapNotes);
     }
+    out.pending = pendingText(out);
     return out;
   }
 
-  /**
-   * TIM thermal estimate per covered-component entry:
-   *  t_c = min(gap_nom, T) (or BLT for dispensed TIM), A_eff = min(pad area, component top area)
-   *  R = t_c[mm]·1000 / (k·A[mm²])  [°C/W],  ΔT = P_TIM·R,  P_TIM = P × top-side fraction
-   * Returns { k, t_c, area, R_pad, rows:[{part, qty, power, area, R, dT}], dt_max } (nulls when data missing).
-   */
-  function thermalEstimate(item, mat) {
-    const eff = effective(item, mat);
-    const k = eff.k;
-    const dispense = schema.isDispense(eff.tim_type);
-    let t_c = null, t_src = '';
-    const gi = gapInfo(item);
-    const T = item.size && item.size.t;
-    if (dispense) {
-      if (fin(item.dispense && item.dispense.blt)) { t_c = item.dispense.blt; t_src = 'blt'; }
-      else if (fin(gi.nom)) { t_c = gi.nom; t_src = 'gap'; }
-    } else {
-      if (fin(T) && fin(gi.nom)) { t_c = Math.min(T, gi.nom); t_src = 'gap'; }
-      else if (fin(T)) { t_c = T; t_src = 'thickness'; }   // no gap data → uncompressed thickness (conservative)
-    }
-    const aPad = padArea(item);
-    const res = { k, t_c, t_src, area: aPad, R_pad: null, rows: [], dt_max: null, contact: true };
-    if (!dispense && fin(T) && fin(gi.nom) && gi.nom >= T) res.contact = false;
-    const R = (area, tc) => (fin(k) && k > 0 && fin(tc) && fin(area) && area > 0) ? tc * 1000 / (k * area) : null;
-    res.R_pad = R(aPad, t_c);
-    const compGap = {};
-    if (gi.source === 'stack') gi.comps.forEach(x => { compGap[x.id] = x.nom; });
-    (item.covered || []).forEach(c => {
-      const aPkg = fin(c.pkg_l) && fin(c.pkg_w) ? c.pkg_l * c.pkg_w : null;
-      let area = aPad;
-      if (fin(aPkg)) area = fin(aPad) ? Math.min(aPad, aPkg) : (dispense ? aPkg : null);
-      // stack-up: each component has its own nominal gap (taller component → thinner TIM)
-      const tc = !dispense && fin(T) && fin(compGap[c.id]) ? Math.min(T, compGap[c.id]) : t_c;
-      const r = R(area, tc);
-      const p = timPower(c);
-      const dT = fin(r) && fin(p) ? r * p : null;
-      res.rows.push({ id: c.id, part: c.part, refdes: c.refdes, qty: c.qty, power_total: fin(c.power_w) ? c.power_w : null, top_pct: fin(c.top_pct) ? c.top_pct : null, power: p, area, t_c: tc, R: r, dT });
-      if (fin(dT) && (res.dt_max === null || dT > res.dt_max)) res.dt_max = dT;
-    });
-    return res;
+  /** Why an item's pressure is not judged: "材料無曲線", or per reason with the components when they differ; '' = judged. */
+  function pendingText(cc) {
+    if (!cc.comps.length) return !fin(cc.cPress) ? '缺最小間隙' : cc.cPress > 0 ? '沒有覆蓋元件' : '';
+    const by = {};
+    cc.comps.filter(r => r.pending).forEach(r => { (by[r.pNote] = by[r.pNote] || []).push(r.refdes || r.part || '元件'); });
+    return Object.keys(by).map(k => (k === '未填規格' ? '未填元件耐壓' : k) + (by[k].length < cc.comps.length ? '（' + by[k].join('、') + '）' : '')).join('；');
   }
 
   /** 'single' (no 2nd source listed), 'unverified' (listed but none qualified) or 'ok'. */
@@ -444,7 +420,6 @@
         if (mat.avl_status === 'eol') add('error', 'mat_eol', it, label + '：材料 ' + mat.vendor + ' ' + mat.model + ' 已 EOL');
         else if (mat.avl_status === 'not_approved') add('warn', 'mat_not_approved', it, label + '：材料未承認');
         else if (mat.avl_status === 'qualifying') add('info', 'mat_qualifying', it, label + '：材料承認中');
-        if (!fin(mat.k)) add('info', 'no_k', it, label + '：材料庫未填 k 值，無法估算熱阻');
         if (mat.silicone === 'silicone' && (it.used_on || []).includes('OPT')) add('warn', 'silicone_opt', it, label + '：矽系材料用在光學元件，注意矽油揮發污染');
         if ((it.used_on || []).includes('PWR') && !fin(mat.dielectric_kv_mm)) add('info', 'pwr_dielectric', it, label + '：電源元件用料，建議確認材料絕緣耐壓');
       }
@@ -452,8 +427,9 @@
       const cc = compressionCheck(it, mat, settings);
       if (cc.status === 'error') cc.msgs.forEach(m => add('error', 'comp_error', it, label + '：' + m));
       else if (cc.status === 'warn') cc.msgs.forEach(m => add('warn', 'comp_warn', it, label + '：' + m));
-      else if (cc.status === 'na' && !dispense && fin(it.size.t)) add('info', 'no_gap', it, label + '：未填設計間距（或手動間隙），無法檢核壓縮率');
-      cc.notes.forEach(m => add('info', 'pressure_na', it, label + '：' + m));
+      else if (cc.status === 'na' && !dispense && fin(it.size.t)) add('info', 'no_gap', it, label + '：未填設計間距（或手動間隙），無法檢核壓縮率與壓力');
+      if (cc.status !== 'na' && cc.pending) add('info', 'pressure_na', it, label + '：壓力未判定 — ' + cc.pending);
+      cc.gapNotes.forEach(m => add('info', 'no_height', it, label + '：' + m));
 
       const risk = sourceRisk(it);
       if (risk === 'single') add('warn', 'single_source', it, label + '：單一來源' + (it.sourcing_note ? '（' + it.sourcing_note + '）' : ''));
@@ -465,10 +441,6 @@
       const cq = coveredQty(it);
       if ((it.covered || []).length && fin(it.qty) && cq !== it.qty) {
         add('info', 'covered_qty', it, label + '：覆蓋元件共 ' + cq + ' 顆，Q\'ty ' + it.qty + ' 片（一片對一顆時應相等）');
-      }
-      const th = thermalEstimate(it, mat);
-      if (fin(th.dt_max) && th.dt_max >= (settings.dt_warn || 10)) {
-        add('warn', 'dt_high', it, label + '：TIM 溫升估算 ' + util.fmt(th.dt_max, 1) + ' °C（≥ ' + (settings.dt_warn || 10) + ' °C）');
       }
       if (it.validation && it.validation.result === 'ng') add('error', 'validation_ng', it, label + '：拆機驗證 NG');
     });
@@ -483,15 +455,16 @@
     const items = (project.items || []).filter(it => it.status !== 'obsolete');
     const placed = placedCounts(project);
     const mats = new Set();
-    let pcs = 0, single = 0, unverified = 0, placedPcs = 0, qtyWithMap = 0, compFail = 0, compWarn = 0;
+    let pcs = 0, single = 0, unverified = 0, placedPcs = 0, qtyWithMap = 0, compFail = 0, compWarn = 0, pPending = 0;
     const costByCur = {};
     let costMissing = 0;
     items.forEach(it => {
       const mat = materialOf(db, it);
       const eff = effective(it, mat);
       // compression / pressure judgement per Item: Fail (worst = error) and Warning counted apart
-      const cs = compressionCheck(it, mat, db && db.settings).status;
-      if (cs === 'error') compFail++; else if (cs === 'warn') compWarn++;
+      const cc = compressionCheck(it, mat, db && db.settings);
+      if (cc.status === 'error') compFail++; else if (cc.status === 'warn') compWarn++;
+      if (cc.pending) pPending++;
       if (eff.vendor || eff.model) mats.add((eff.vendor + '|' + eff.model).toUpperCase());
       if (fin(it.qty)) pcs += it.qty;
       const r = sourceRisk(it);
@@ -514,6 +487,7 @@
       infos: checks.filter(c => c.level === 'info').length,
       comp_fail: compFail, comp_warn: compWarn,   // Items whose compression / pressure check is Fail / Warning
       comp_issues: compFail + compWarn,
+      pressure_pending: pPending,                 // Items whose pressure could not be judged (whatever the compression says)
     };
   }
 
@@ -671,8 +645,6 @@
    */
   const COMP_GROUPS = [
     { key: 'cat', label: '類別', fields: ['cat'] },
-    { key: 'power', label: '功耗', fields: ['power_w'] },
-    { key: 'top', label: '頂面 %', fields: ['top_pct'] },
     { key: 'pkg', label: '封裝', fields: ['pkg_l', 'pkg_w'] },
     { key: 'height', label: '高度', fields: ['h_min', 'h_nom', 'h_max'] },
     { key: 'allow', label: '耐壓', fields: ['p_allow', 'p_unit'], has: ['p_allow'] },
@@ -766,15 +738,13 @@
     return patch;
   }
 
-  /** "RF · 功耗 5 W · 封裝 11 × 7 · 高度 1.1 / 1.2 / 1.3 · 耐壓 1 kgf" — the filled groups of a component. */
+  /** "RF · 封裝 11 × 7 · 高度 1.1 / 1.2 / 1.3 · 耐壓 1 kgf" — the filled groups of a component. */
   function componentSummary(v, opts) {
     const o = opts || {};
     const f = x => (fin(x) ? util.fmt(x, 4) : '—');
     const out = [];
     if (o.cat !== false && v.cat) out.push(v.cat);
     if (schema.loadType(v.load_type)) out.push(schema.loadType(v.load_type).short);
-    if (fin(v.power_w)) out.push('功耗 ' + f(v.power_w) + ' W');
-    if (fin(v.top_pct)) out.push('頂面 ' + f(v.top_pct) + '%');
     if (fin(v.pkg_l) || fin(v.pkg_w)) out.push('封裝 ' + f(v.pkg_l) + ' × ' + f(v.pkg_w));
     if (['h_min', 'h_nom', 'h_max'].some(k => fin(v[k]))) out.push('高度 ' + ['h_min', 'h_nom', 'h_max'].map(k => f(v[k])).join(' / '));
     if (fin(v.p_allow)) out.push('耐壓 ' + f(v.p_allow) + ' ' + (v.p_unit || 'psi'));
@@ -783,7 +753,7 @@
 
   return {
     knownComponents, matchKnown, groupKnown, knownPatch, componentSummary, nameKey, COMP_GROUPS,
-    libraryMatch, materialOf, effective, padArea, compressionAt, timPower, recCompression, compressionCheck, thermalEstimate,
+    libraryMatch, materialOf, effective, padArea, compressionAt, recCompression, compressionCheck,
     designRange, heightRange, gapInfo, curveSet, pressureAt, contactArea, allowPsi, forceN, PSI_PA,
     sourceRisk, placedCount, placedCounts, coveredQty, itemCost, itemColor, locationOf, orderedItems,
     projectChecks, projectStats, materialUsage, itemDigest, makeSnapshot, diffSnapshots,

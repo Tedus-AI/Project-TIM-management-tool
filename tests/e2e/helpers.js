@@ -93,4 +93,15 @@ async function openWithDemo(env, user) {
   await page.waitForSelector('.proj-table', { timeout: 30000 });
 }
 
-module.exports = { start, stop, openWithDemo, attachFakeFile, addDemo, ROOT };
+/**
+ * Wait until the page has stopped moving because of web fonts: a page asks for its own font files only once its text
+ * is laid out, and their widths can wrap a toolbar and push everything below it. Call before measuring positions.
+ */
+const fontsSettled = page => page.evaluate(async () => {
+  for (let i = 0; i < 2; i++) {
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
+    await document.fonts.ready;
+  }
+});
+
+module.exports = { start, stop, openWithDemo, fontsSettled, attachFakeFile, addDemo, ROOT };

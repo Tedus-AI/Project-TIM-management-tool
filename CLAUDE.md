@@ -11,6 +11,8 @@
   升級 CDN 版本時必須同步更新 SRI hash。
 - **所有資料修改都走 `TIM.actions`（`js/ui/actions.js`）** → `TIM.store.mutateProject / mutateMaterials / mutateDb`，
   才會有 undo scope、變更紀錄、自動存檔。UI 不可直接改 `TIM.store.db`。
+- Undo（`store.js`）：專案存整份快照，別人改過該專案時清掉它的歷史；材料庫 / 聯絡人是共用清單，別人改的紀錄由 `rebaseHistory` 寫進每一個快照（復原只動自己的修改），比對時忽略 `rev`。
+  `base` 一律用寫入當下的 rev（`attempt.base`），不可在寫入後才讀 `S.db`（寫入途中按復原會換回舊物件）。
 - 儲存：`js/db/sharepoint.js`（SharePoint：Graph + MSAL，`auth.html` 為重新導向頁；寫入帶 If-Match eTag，412 → store 重讀合併再寫）、
   `js/db/fileDb.js`（本機資料庫資料夾；IndexedDB 只用來記住資料夾 handle）、`js/db/backup.js`（備份一律寫在資料庫旁的 `Backup/`：SharePoint `Database/Backup`、本機資料夾與本機副本的 `Backup/`；
   檔名 `util.backupFileName`＝日期＋時分，`util.backupsToPrune` 只留今天最新＋前一天最後 2 份）。主檔名稱固定 `tim_db.json`，不可帶時間戳。
@@ -27,8 +29,13 @@
   重新匯入：`openMaterialImport({ targetId })` → `plan(..., targetId)` 把那筆設為覆蓋、`keepName`（不改 Vendor / Model），`prompt({ target })` 叫 AI 照抄名稱。
 - 間隙 / 壓縮 / 壓力：`calc.gapInfo`（`item.gap_design` = 凸台到元件頂面的設計間距 ± 公差，加上元件高度公差，最壞情況；多顆元件預設各自凸台、每顆都用設計間距，`item.gap_flat` = 同一平面時才以最高元件為準、較矮的加高度差；`gap_manual` 時用手填 `item.gap`）是唯一來源，
   `compressionCheck`（壓縮率只檢核下限；過壓 = `pressureAt` 由材料 `pressure_curves` 內插 vs 元件耐壓，`settings.pressure_warn_pct`）
-  同時給 Item 抽屜、TIM 清單、分析頁、Excel、PDF 用。不要在 UI 直接讀 `item.gap` 判斷。曲線編輯 / 圖在 `js/ui/curves.js`。
+  同時給 Item 抽屜、TIM 清單、分析頁、Excel、PDF 用。
+  壓力用最緊的情況：`cPress` = 最小間隙 ＋ 最厚的 pad（`mat.thickness_tol_pct`，空白 = 0），曲線取標稱厚度；`cMin / cNom / cMax` 與 `cStatus` 一律用標稱厚度（使用者決定下限判定不動）。
+  `cc.pending`（字串，空 = 已判定）= 壓力該判定卻缺資料的原因；**`status === 'ok'` 且有 `pending` 時不可顯示成 OK**，要標「壓力未判定」（藍色 `tag-info`；橘色只給 Warning）。
+  不要在 UI 直接讀 `item.gap` 判斷。曲線編輯 / 圖在 `js/ui/curves.js`。
   受壓類型：覆蓋元件 `load_type`（`schema.LOAD_TYPES`，`check: false` 的 E-PAD 類 → `row.exempt`，壓力照算、`allow = null` 不判定；空值 = 未指定，有耐壓才判定），屬於 `COMP_GROUPS`。
+- **不做熱計算**（使用者決定：本工具只看壓縮與過壓）：沒有 R_TIM / ΔT / 功耗 / 頂面 %，不要加回來。舊資料的 `covered[].power_w / top_pct` 由 normalize 原樣帶過，不顯示；
+  k 值、熱阻抗是材料庫的規格書資料（k 也用在清單、匯出與 TIM 型號目錄），保留。
 - 材料連結：Item 的 Vendor / Model（TIM 清單格子與抽屜）用 `MaterialCombo`（`js/ui/material-combo.js`）—— 開啟列出整個材料庫、打字篩選、選取 → `actions.linkMaterial`；
   手打離開欄位時 `calc.libraryMatch`（未連結且 Vendor ＋ Model 正規化後剛好等於一筆材料）→ 自動連結；TIM 清單提示列「全部連結」→ `actions.linkMatchingMaterials`（一個 undo 步驟）；
   `projectChecks` 的 `unlinked_material` 警示。**材料不要用原生 `<datalist>`**：它不會連結，而且有值時只列出符合的選項（使用者選錯無法重選）。

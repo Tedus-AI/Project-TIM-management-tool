@@ -165,7 +165,7 @@
     const mat = calc.materialOf(db, it);
     const eff = calc.effective(it, mat);
     const cc = calc.compressionCheck(it, mat, db.settings);
-    const th = calc.thermalEstimate(it, mat);
+    const area = calc.padArea(it);
     const risk = calc.sourceRisk(it);
     const placedN = calc.placedCount(p, it.id);
     const hasViews = p.views.some(v => v.shapes.length);
@@ -178,7 +178,6 @@
     const exemptOf = c => { const t = schema.loadType(c.load_type); return !!(t && !t.check); };
     const history = (p.changelog || []).filter(c => c.target_id && String(c.target_id).startsWith(it.id)).slice(-30).reverse();
     const covQty = calc.coveredQty(it);
-    const totalPower = util.sum(it.covered, c => { const pt = calc.timPower(c); return pt === null ? NaN : pt * (Number.isFinite(c.qty) ? c.qty : 1); });
     const recSrcLabel = cc.rec ? { item: '手動', generic: '預設' }[cc.rec.source] : '';
     const lowC = !!(cc.rec && cc.min != null && cc.min > 0 && cc.min < cc.rec.min);   // compression min below the minimum → red (Fail)
     const gi = cc.gap || calc.gapInfo(it);
@@ -228,7 +227,7 @@
         </div>
       </div>
       <nav class="drawer-nav">
-        ${[['d-basic', '基本'], ['d-size', '尺寸數量'], ['d-cov', '覆蓋元件'], ['d-gap', '間隙壓縮'], ['d-th', '熱估算'], ['d-src', '第二來源'], ['d-cost', '成本供應'], ['d-val', '驗證'], ['d-note', '備註'], ['d-hist', '歷史']].map(([id, l]) =>
+        ${[['d-basic', '基本'], ['d-size', '尺寸數量'], ['d-cov', '覆蓋元件'], ['d-gap', '間隙壓縮'], ['d-src', '第二來源'], ['d-cost', '成本供應'], ['d-val', '驗證'], ['d-note', '備註'], ['d-hist', '歷史']].map(([id, l]) =>
           html`<a href="javascript:void 0" onClick=${() => { const el = bodyRef.current && bodyRef.current.querySelector('#' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>${l}</a>`)}
       </nav>
       <div class="drawer-body" ref=${bodyRef}>
@@ -291,7 +290,7 @@
               <${Field} label="L"><${NumField} value=${it.size.l} unit="mm" disabled=${ro} onChange=${v => u('size.l', v)} /></${Field}>
               <${Field} label="W"><${NumField} value=${it.size.w} unit="mm" disabled=${ro} onChange=${v => u('size.w', v)} /></${Field}>
               <${Field} label="T（未壓縮厚度）"><${NumField} value=${it.size.t} unit="mm" disabled=${ro} onChange=${v => u('size.t', v)} /></${Field}>
-              <${Field} label="面積"><div class="ref-value mono">${th.area == null ? '—' : util.fmt(th.area, 2) + ' mm²'}</div></${Field}>
+              <${Field} label="面積"><div class="ref-value mono">${area == null ? '—' : util.fmt(area, 2) + ' mm²'}</div></${Field}>
             `}
             <${Field} label="Q'ty（每台）"><${NumField} value=${it.qty} unit="pcs" disabled=${ro} onChange=${v => u('qty', v)} /></${Field}>
             <${Field} label="位置圖放置">
@@ -303,12 +302,11 @@
           </div>
         </${Sec}>
 
-        <${Sec} id="d-cov" title="覆蓋元件" sub=${it.covered.length ? '共 ' + covQty + ' 顆 · 經 TIM 總熱量 ' + (Number.isFinite(totalPower) && totalPower ? util.fmt(totalPower, 2) + ' W' : '—') : '取代 Excel 的 Note 欄'}
+        <${Sec} id="d-cov" title="覆蓋元件" sub=${it.covered.length ? '共 ' + covQty + ' 顆' : '取代 Excel 的 Note 欄'}
           right=${html`<button class="btn btn-ghost btn-sm rw-only" onClick=${() => setNewCov(A().addCovered(p.id, it.id, { cat: it.used_on[0] || '' }))}><${Icon} name="plus" /> 新增元件</button>`}>
           ${it.covered.length ? html`<table class="subtbl">
-            <thead><tr><th style="width:19%">元件料號</th><th style="width:16%">RefDes</th><th class="r" style="width:7%">數量</th><th style="width:10%">類別</th><th class="r" style="width:10%">功耗 W/顆</th>
-              <th class="r" style="width:9%" title="經由頂面 TIM 散出的比例；空白 = 100%">頂面 % <${InfoDot}><div style="max-width:300px;line-height:1.6">元件功耗經由頂面 TIM 散出的比例。<br/>底部散熱為主的封裝（QFN / PA 走 PCB、copper coin）只有一小部分走頂面；有 lid 的 BGA 大部分走頂面。<br/>可由模擬（FloTHERM 熱流分配）或 θ<sub>JC-top</sub> / θ<sub>JB</sub> 估算。空白 = 100%。</div></${InfoDot}></th>
-              <th class="r" style="width:8%">封裝 L</th><th class="r" style="width:8%">封裝 W</th><th>備註</th><th></th></tr></thead>
+            <thead><tr><th style="width:23%">元件料號</th><th style="width:21%">RefDes</th><th class="r" style="width:8%">數量</th><th style="width:12%">類別</th>
+              <th class="r" style="width:9%">封裝 L</th><th class="r" style="width:9%">封裝 W</th><th>備註</th><th></th></tr></thead>
             <tbody>${it.covered.map(c => html`<tr key=${c.id}>
               <td><${TextField} class="inp mono" value=${c.part} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'part', v)} /></td>
               <td><${CompField} value=${c.refdes} covId=${c.id} disabled=${ro} focus=${c.id === newCov}
@@ -316,23 +314,21 @@
                 onPick=${e => { if (A().applyKnownComponent(p.id, it.id, c.id, e)) toast('已帶入 ' + e.name + '：' + (calc.componentSummary(e.values) || '名稱'), 'ok'); }} /></td>
               <td><${NumField} class="inp" right=${true} value=${c.qty} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'qty', v)} /></td>
               <td><${SelectField} class="sel" value=${c.cat} disabled=${ro} options=${schema.CATEGORIES} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'cat', v)} /></td>
-              <td><${NumField} class="inp" right=${true} value=${c.power_w} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'power_w', v)} /></td>
-              <td><${NumField} class="inp" right=${true} value=${c.top_pct} placeholder="100" disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'top_pct', v)} /></td>
               <td><${NumField} class="inp" right=${true} value=${c.pkg_l} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'pkg_l', v)} /></td>
               <td><${NumField} class="inp" right=${true} value=${c.pkg_w} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'pkg_w', v)} /></td>
               <td><${TextField} class="inp" value=${c.note} disabled=${ro} onChange=${v => A().updateCovered(p.id, it.id, c.id, 'note', v)} /></td>
               <td><button class="icon-btn danger rw-only" title="移除" onClick=${() => A().removeCovered(p.id, it.id, c.id)}><${Icon} name="x" /></button></td>
             </tr>`)}</tbody>
-            <tfoot><tr><td colspan="10">
-              ${it.qty != null && covQty !== it.qty ? html`<div class="text-warn">覆蓋元件 ${covQty} 顆 ≠ Q'ty ${it.qty} 片（一片 pad 對一顆元件時兩者應相等）</div>` : html`<div>封裝尺寸 → 有效接觸面積 = min(pad 面積, 元件頂面)；功耗 × 頂面 % → 經 TIM 的熱量，用於溫升估算</div>`}
-              <div>元件快選：在 RefDes 欄按 ▾ 或輸入文字，依類別列出用過的元件（本案與其他專案）；選取即帶入 RefDes、元件料號、類別、功耗、頂面 %、封裝、高度、耐壓（數量、備註不帶）</div>
+            <tfoot><tr><td colspan="8">
+              ${it.qty != null && covQty !== it.qty ? html`<div class="text-warn">覆蓋元件 ${covQty} 顆 ≠ Q'ty ${it.qty} 片（一片 pad 對一顆元件時兩者應相等）</div>` : html`<div>封裝尺寸 → 有效接觸面積 = min(pad 面積, 元件頂面)，用來把耐壓（力）換算成壓力</div>`}
+              <div>元件快選：在 RefDes 欄按 ▾ 或輸入文字，依類別列出用過的元件（本案與其他專案）；選取即帶入 RefDes、元件料號、類別、封裝、高度、耐壓、受壓類型（數量、備註不帶）</div>
             </td></tr></tfoot>
-          </table>` : html`<div class="muted" style="font-size:12px">尚未記錄。可在 TIM 清單的 Note 欄直接輸入 <span class="mono">LDO-A*2, BUCK-B*4</span>，或在此新增並補上 RefDes 與功耗。用過的元件（本案或其他專案）可在 RefDes 欄下拉快選帶入。</div>`}
+          </table>` : html`<div class="muted" style="font-size:12px">尚未記錄。可在 TIM 清單的覆蓋元件欄直接輸入 <span class="mono">LDO-A*2, BUCK-B*4</span>，或在此新增並補上 RefDes 與封裝尺寸。用過的元件（本案或其他專案）可在 RefDes 欄下拉快選帶入。</div>`}
         </${Sec}>
 
         <${Sec} id="d-gap" title="機構間隙、壓縮與壓力" sub="設計間距 ± 公差 + 元件高度公差 → 間隙（最壞情況）→ 壓縮率 → 壓力"
           right=${html`<${InfoDot}><div class="formula">設計間距 = 凸台到元件頂面（元件高度 nom 時）<br/>間隙 min = (間距 − 下公差) − (元件 max − 元件 nom)<br/>間隙 nom = 間距<br/>間隙 max = (間距 + 上公差) + (元件 nom − 元件 min)<br/>多顆元件（預設「各元件各自凸台」）：每顆都用這個間距，各自加上自己的高度公差<br/>「同一平面」（一片 pad 跨多顆、凸台是同一個平面）：間距以最高（nom）的元件為準，較矮的元件加上高度差<br/>壓縮率 C = (T − g) / T × 100%：C<sub>min</sub> 用 g<sub>max</sub>、C<sub>max</sub> 用 g<sub>min</sub><br/>C<sub>min</sub> 低於最小壓縮率（預設 10%）→ Fail（接觸可能不足，紅字）；g ≥ T → 未接觸<br/>壓力：材料庫的壓力–壓縮曲線（依厚度內插）在 C<sub>max</sub> 的值<br/>受力 = 壓力 × min(pad 面積, 元件頂面)<br/>壓力 > 耐壓 → Fail；≥ 耐壓的 ${db.settings.pressure_warn_pct || 80}% → Warning<br/>曲線是廠商標準樣品、等速壓縮的值：實際面積、組裝速度、應力鬆弛都會不同，接近耐壓請實測。</div></${InfoDot}>`}>
-          ${dispense ? html`<div class="muted" style="font-size:12px">點膠類材料不檢核壓縮率與壓力；請記錄 BLT 與設計間隙供熱估算。</div>` : null}
+          ${dispense ? html`<div class="muted" style="font-size:12px">點膠類材料不檢核壓縮率與壓力；可記錄 BLT 與設計間隙。</div>` : null}
           <div class="form-grid">
             <${Field} label="T（未壓縮厚度）"><div class="ref-value mono">${it.size.t == null ? '—' : util.fmt(it.size.t) + ' mm'}</div></${Field}>
             <${Field} label="設計間距 nom" info="散熱片凸台（或機殼）到元件頂面的間距，以元件高度 nom 為準 —— 也就是給機構的間距。多顆元件時預設每顆元件各自的凸台都是這個間距（見「間距基準」）"><${NumField} value=${it.gap_design.nom} unit="mm" disabled=${ro} onChange=${v => u('gap_design.nom', v)} /></${Field}>
@@ -394,8 +390,9 @@
               <div title=${lowC ? '低於最小壓縮率 ' + cc.rec.min + '%：接觸可能不足' : ''}><div class="k">壓縮率 min</div><div class=${cx('v', lowC && 'text-err')}>${cc.min == null ? '—' : util.fmt(cc.min, 1) + '%'}${lowC ? html`<span class="low-c">＜ ${cc.rec.min}%</span>` : null}</div></div>
               <div><div class="k">壓縮率 nom</div><div class="v">${cc.nom == null ? '—' : util.fmt(cc.nom, 1) + '%'}</div></div>
               <div><div class="k">壓縮率 max</div><div class="v">${cc.max == null ? '—' : util.fmt(cc.max, 1) + '%'}</div></div>
-              <div title=${basisTxt(cc.pressure)}><div class="k">壓力 max</div><div class="v">${cc.pressure ? psiTxt(cc.pressure) + ' psi' : html`<span class=${sug ? 'text-warn' : 'muted'} style="font-size:12px">${mat ? '材料無曲線' : '未連結材料'}</span>`}</div></div>
-              <div><div class="k">判定</div><div class="v">${tag(cc.status)}</div></div>
+              <div title=${basisTxt(cc.pressure) + (cc.pressure && !cc.tol ? '；材料沒有厚度公差，以標稱厚度計算' : '')}><div class="k">壓力 max</div><div class="v">${cc.pressure ? psiTxt(cc.pressure) + ' psi' : html`<span class=${sug ? 'text-warn' : 'muted'} style="font-size:12px">${mat ? '材料無曲線' : '未連結材料'}</span>`}</div></div>
+              <div title=${cc.pending ? '壓力未判定：' + cc.pending : ''}><div class="k">判定</div><div class="v">${cc.pending
+                ? html`${cc.status === 'ok' ? html`<span class="tag tag-ok">壓縮 OK</span>` : tag(cc.status)} <span class="tag tag-info">壓力未判定</span>` : tag(cc.status)}</div></div>
             </div>
             ${cc.comps.length > 1 && cc.gap.source === 'stack' ? html`<div class="muted" style="font-size:11.5px;margin-top:6px">上方是全部元件合併的最壞值（min 取最鬆的元件、max 取最緊的元件）；每顆元件的範圍見下圖與下表。</div>` : null}
             <${RangeBar} cc=${cc} />
@@ -410,34 +407,14 @@
                 <td class="r mono" title=${basisTxt(r.pMax)}>${r.pMax ? (r.pMin ? psiTxt(r.pMin) + ' ~ ' : '') + psiTxt(r.pMax) : '—'}</td>
                 <td class="r mono">${r.force == null ? '—' : util.fmt(r.force, 1)}</td>
                 <td class="r mono" title=${r.allow && r.allow.unit !== 'psi' && r.allow.psi != null ? '= ' + util.fmt(r.allow.psi, 1) + ' psi' : ''}>${r.exempt ? html`<span class="muted">不需</span>` : r.allow ? util.fmt(r.allow.value) + ' ' + r.allow.unit : html`<span class="muted">未填</span>`}${r.ratio != null ? html`<div class="muted" style="font-size:10.5px">${util.fmt(r.ratio, 0)}%</div>` : null}</td>
-                <td>${r.exempt ? html`<span class="tag tag-mute" title=${schema.loadType(r.loadType).why}>不檢核</span>` : tag(r.status)}</td>
+                <td>${r.exempt ? html`<span class="tag tag-mute" title=${schema.loadType(r.loadType).why}>不檢核</span>` : r.status === 'na' ? html`<span class="muted" title=${r.msg || r.pNote}>${r.pending ? '未判定' : r.pNote}</span>` : tag(r.status)}</td>
               </tr>`)}</tbody>
             </table>` : null}
             ${cc.msgs.length ? html`<ul style="margin:8px 0 0 18px;font-size:12px">${cc.msgs.map((m, i) => html`<li class=${cc.levels[i] === 'error' ? 'text-err' : 'text-warn'}>${m}</li>`)}</ul>` : null}
             ${cc.notes.length ? html`<ul style="margin:6px 0 0 18px;font-size:12px" class="muted">${cc.notes.map(m => html`<li>${m}</li>`)}</ul>` : null}
+            ${cc.tol && cc.pressure ? html`<div class="muted mt8 p-thick" style="font-size:11.5px">壓力以最厚的 pad 計算：${util.fmt(it.size.t)} mm ＋ ${util.fmt(cc.tol)}% = ${util.fmt(cc.tMax, 3)} mm，壓縮 ${util.fmt(cc.cPress, 1)}%（材料庫的厚度公差）。壓縮率 min / nom / max 以標稱厚度計。</div>` : null}
             ${cc.pressure && cc.pressure.basis !== 'exact' ? html`<div class="muted mt8" style="font-size:11.5px">壓力${basisTxt(cc.pressure)}（材料庫沒有 ${util.fmt(it.size.t)} mm 的曲線）。</div>` : null}`
             : !dispense ? html`<div class="muted mt8" style="font-size:12px">填入 T 與設計間距（或手動間隙）後自動計算。</div>` : null}
-        </${Sec}>
-
-        <${Sec} id="d-th" title="TIM 熱阻估算"
-          right=${html`<${InfoDot}><div class="formula">R<sub>TIM</sub> = t<sub>c</sub> / (k · A<sub>eff</sub>)　→　R[°C/W] = t<sub>c</sub>[mm] × 1000 / (k × A[mm²])<br/>ΔT = P<sub>TIM</sub> × R，P<sub>TIM</sub> = 單顆功耗 × 頂面 %<br/>t<sub>c</sub> = min(間隙 nom, T)；無間隙資料時用 T（保守）<br/>A<sub>eff</sub> = min(pad 面積, 元件頂面)<br/>僅 bulk k 估算，不含兩側接觸熱阻與擴散熱阻。<br/>實際以供應商熱阻抗曲線或實測為準。</div></${InfoDot}>`}>
-          <div class="calc-box">
-            <div><div class="k">k ${mat ? '（材料庫）' : ''}</div><div class="v">${th.k == null ? '—' : util.fmt(th.k, 2)}</div></div>
-            <div><div class="k">t_c ${th.t_src ? '（' + { gap: '間隙', thickness: '未壓縮 T', blt: 'BLT' }[th.t_src] + '）' : ''}</div><div class="v">${th.t_c == null ? '—' : util.fmt(th.t_c, 3) + ' mm'}</div></div>
-            <div><div class="k">pad 面積</div><div class="v">${th.area == null ? '—' : util.fmt(th.area, 1) + ' mm²'}</div></div>
-            <div><div class="k">R_TIM（整片）</div><div class="v">${th.R_pad == null ? '—' : util.fmt(th.R_pad, 3) + ' °C/W'}</div></div>
-          </div>
-          ${!th.contact ? html`<div class="text-err mt8" style="font-size:12px">間隙 nom ≥ T：TIM 可能未接觸，實際是空氣間隙，以下估算不成立。</div>` : null}
-          ${th.rows.length ? html`<table class="subtbl mt12">
-            <thead><tr><th>元件</th><th class="r">功耗 W/顆</th><th class="r">頂面 %</th><th class="r">P_TIM W</th><th class="r">A_eff mm²</th><th class="r">R °C/W</th><th class="r">ΔT °C</th></tr></thead>
-            <tbody>${th.rows.map(r => html`<tr><td class="mono">${r.part}${r.refdes ? html` <span class="muted">${r.refdes}</span>` : null}</td>
-              <td class="r mono">${r.power_total == null ? '—' : util.fmt(r.power_total, 2)}</td>
-              <td class="r mono">${r.top_pct == null ? html`<span class="muted">100</span>` : util.fmt(r.top_pct, 1)}</td>
-              <td class="r mono">${r.power == null ? '—' : util.fmt(r.power, 3)}</td><td class="r mono">${r.area == null ? '—' : util.fmt(r.area, 1)}</td>
-              <td class="r mono">${r.R == null ? '—' : util.fmt(r.R, 3)}</td>
-              <td class=${cx('r mono', r.dT != null && r.dT >= (db.settings.dt_warn || 10) && 'text-warn')}><b>${r.dT == null ? '—' : util.fmt(r.dT, 2)}</b></td></tr>`)}</tbody>
-          </table>` : html`<div class="muted mt8" style="font-size:12px">在「覆蓋元件」填入功耗即可估算每顆元件經過 TIM 的溫升。</div>`}
-          ${th.k == null ? html`<div class="muted mt8" style="font-size:12px">${mat ? '材料庫未填 k 值。' : '連結材料庫後才能取得 k 值。'}</div>` : null}
         </${Sec}>
 
         <${Sec} id="d-src" title="第二來源" sub=${{ single: '目前為單一來源', unverified: '有第二來源但尚未承認', ok: '已有承認的第二來源' }[risk]}
