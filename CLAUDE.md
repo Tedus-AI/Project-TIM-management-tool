@@ -11,6 +11,8 @@
   升級 CDN 版本時必須同步更新 SRI hash。
 - **所有資料修改都走 `TIM.actions`（`js/ui/actions.js`）** → `TIM.store.mutateProject / mutateMaterials / mutateDb`，
   才會有 undo scope、變更紀錄、自動存檔。UI 不可直接改 `TIM.store.db`。
+- Undo（`store.js`）：專案存整份快照，別人改過該專案時清掉它的歷史；材料庫 / 聯絡人是共用清單，別人改的紀錄由 `rebaseHistory` 寫進每一個快照（復原只動自己的修改），比對時忽略 `rev`。
+  `base` 一律用寫入當下的 rev（`attempt.base`），不可在寫入後才讀 `S.db`（寫入途中按復原會換回舊物件）。
 - 儲存：`js/db/sharepoint.js`（SharePoint：Graph + MSAL，`auth.html` 為重新導向頁；寫入帶 If-Match eTag，412 → store 重讀合併再寫）、
   `js/db/fileDb.js`（本機資料庫資料夾；IndexedDB 只用來記住資料夾 handle）、`js/db/backup.js`（備份一律寫在資料庫旁的 `Backup/`：SharePoint `Database/Backup`、本機資料夾與本機副本的 `Backup/`；
   檔名 `util.backupFileName`＝日期＋時分，`util.backupsToPrune` 只留今天最新＋前一天最後 2 份）。主檔名稱固定 `tim_db.json`，不可帶時間戳。

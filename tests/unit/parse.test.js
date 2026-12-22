@@ -49,6 +49,31 @@ test('mergeCovered keeps extra fields on rename and qty change', () => {
   assert.equal(added.length, 3); assert.equal(added[1].id, 'a'); assert.ok(added[2].id && added[2].id !== 'a');
 });
 
+test('mergeCovered: component data follows its name when the order changes', () => {
+  const ex = [
+    { id: 'a', part: 'PLL-4368', refdes: 'U201', qty: 1, power_w: 0.9, pkg_l: 7 },
+    { id: 'b', part: 'MIX-1139', refdes: 'U202,U203', qty: 2, power_w: 0.6, pkg_l: 5 },
+    { id: 'c', part: 'LDO-A', refdes: 'U204', qty: 1, power_w: 0.3, pkg_l: 3 },
+  ];
+  const ids = text => parse.mergeCovered(ex, parse.parseCovered(text)).map(c => [c.part, c.qty, ['a', 'b', 'c'].includes(c.id) ? c.id : 'new', c.power_w]);
+  assert.deepEqual(ids('mix-1139*2, PLL-4368, LDO-A'), [['mix-1139', 2, 'b', 0.6], ['PLL-4368', 1, 'a', 0.9], ['LDO-A', 1, 'c', 0.3]]);
+  // swapped and renamed in place: the one left over at the same position is the renamed one
+  assert.deepEqual(ids('LDO-A, MIX-1140*2, PLL-4368'), [['LDO-A', 1, 'c', 0.3], ['MIX-1140', 2, 'b', 0.6], ['PLL-4368', 1, 'a', 0.9]]);
+  // first one removed, another added at the end: not a rename, starts without data
+  assert.deepEqual(ids('MIX-1139*2, LDO-A, NEW-1'), [['MIX-1139', 2, 'b', 0.6], ['LDO-A', 1, 'c', 0.3], ['NEW-1', 1, 'new', null]]);
+  // the same part twice: by position first, then by quantity
+  const twin = [{ id: 'a', part: 'DDR', qty: 2, power_w: 1 }, { id: 'b', part: 'DDR', qty: 3, power_w: 2 }];
+  assert.deepEqual(parse.mergeCovered(twin, parse.parseCovered('DDR*3, DDR*3')).map(c => c.id), ['a', 'b']);
+  assert.deepEqual(parse.mergeCovered(twin, parse.parseCovered('DDR*3')).map(c => c.id), ['b']);
+});
+
+test('mergeCovered: a row named only by its RefDes is edited in the RefDes', () => {
+  const ex = [{ id: 'a', part: '', refdes: 'LDO-A', qty: 1, power_w: 5 }];
+  const one = text => { const c = parse.mergeCovered(ex, parse.parseCovered(text))[0]; return [c.id, c.part, c.refdes, c.qty, c.power_w]; };
+  assert.deepEqual(one('LDO-A*2'), ['a', '', 'LDO-A', 2, 5]);
+  assert.deepEqual(one('LDO-B'), ['a', '', 'LDO-B', 1, 5]);
+});
+
 test('parseUsedOn normalises categories', () => {
   assert.deepEqual(parse.parseUsedOn('PWR/DDR'), ['PWR', 'DDR']);
   assert.deepEqual(parse.parseUsedOn('DIGI'), ['DIGI']);

@@ -95,6 +95,8 @@
     // ───────────── undo / redo ─────────────
     // undo scopes: 'p:<id>' a project, 'lib' the material library, 'ct' the contacts
     const LIST_SCOPE = { lib: 'materials', ct: 'contacts' };
+    /** Content of a record without its rev (a save moves the rev on, that is not an edit). */
+    const contentOf = rec => JSON.stringify(Object.assign({}, rec, { rev: 0 }));
     function scopeSnapshot(scope) {
       if (LIST_SCOPE[scope]) return JSON.stringify(S.db[LIST_SCOPE[scope]]);
       const pid = scope.slice(2);
@@ -119,7 +121,8 @@
         const after = JSON.parse(snap);
         Object.keys(before).forEach(id => { if (!after[id]) drop(kind, id); });
         Object.keys(after).forEach(id => {
-          if (JSON.stringify(before[id]) !== JSON.stringify(after[id])) dirty[kind].add(id);
+          if (before[id] && contentOf(before[id]) === contentOf(after[id])) after[id] = before[id];   // not part of this step
+          else dirty[kind].add(id);
           dirty[D[kind]].delete(id);
         });
         S.db[kind] = after;
@@ -150,6 +153,30 @@
       return true;
     }
     function clearHistory(scope) { delete undo[scope]; delete redo[scope]; }
+    /**
+     * Shared lists: someone else changed / added / deleted the records `ids` (already in S.db). A step holds the whole
+     * list, so their version goes into every step — undo and redo then only move our own edits. Steps left without
+     * any difference are dropped (they would do nothing).
+     */
+    function rebaseHistory(scope, ids) {
+      const live = S.db[LIST_SCOPE[scope]];
+      const contentOfList = list => Object.keys(list).sort().map(id => id + contentOf(list[id])).join('\n');
+      [undo, redo].forEach(stacks => {
+        if (!stacks[scope]) return;
+        let next = contentOfList(live);
+        const kept = [];
+        stacks[scope].slice().reverse().forEach(snap => {
+          const list = JSON.parse(snap);
+          ids.forEach(id => { if (live[id]) list[id] = live[id]; else delete list[id]; });
+          const c = contentOfList(list);
+          if (c === next) return;
+          next = c;
+          kept.unshift(JSON.stringify(list));
+        });
+        stacks[scope] = kept;
+      });
+      if (lastMut.scope === scope) lastMut = { scope: null, key: null, at: 0 };
+    }
 
     // ───────────── change log ─────────────
     function appendChangelog(p, changes) {
@@ -335,13 +362,16 @@
 
     /**
      * Adopt remote records after a merge / reload (keeps records edited meanwhile).
+     * `written`: the ids of our own records this save wrote (merge path) — never someone else's change.
      * Returns the ids whose remote version was skipped: { projects:Set, materials:Set, contacts:Set }.
      */
-    function adopt(merged, conflicts) {
+    function adopt(merged, conflicts, written) {
       const db = S.db;
       const skipped = {};
       K.forEach(kind => {
         skipped[kind] = new Set();
+        const theirs = new Set();      // changed, added or deleted by someone else
+        const ours = (written && written[kind]) || new Set();
         db[kind] = db[kind] || {};
         merged[kind] = merged[kind] || {};
         const dirtyNow = dirty[kind];
@@ -349,15 +379,18 @@
         Object.keys(merged[kind]).forEach(id => {
           if (db[kind][id] === merged[kind][id]) return;
           if (dirtyNow.has(id) || deletedNow.has(id)) {
-            if (db[kind][id] && (merged[kind][id].rev || 0) !== (base[kind][id] || 0)) skipped[kind].add(id);
+            if (db[kind][id] && !ours.has(id) && (merged[kind][id].rev || 0) !== (base[kind][id] || 0)) skipped[kind].add(id);
             return;
           }
+          if (!db[kind][id] || (merged[kind][id].rev || 0) !== (base[kind][id] || 0)) theirs.add(id);
           db[kind][id] = merged[kind][id];
           if (kind === 'projects') clearHistory('p:' + id);
         });
         Object.keys(db[kind]).forEach(id => {
-          if (!merged[kind][id] && !dirtyNow.has(id)) { delete db[kind][id]; if (kind === 'projects') clearHistory('p:' + id); }
+          if (!merged[kind][id] && !dirtyNow.has(id)) { delete db[kind][id]; theirs.add(id); if (kind === 'projects') clearHistory('p:' + id); }
         });
+        const scope = Object.keys(LIST_SCOPE).find(k => LIST_SCOPE[k] === kind);
+        if (scope && theirs.size) rebaseHistory(scope, theirs);
       });
       const imgs = merged.images;
       dirty.images.forEach(id => { if (db.images[id]) imgs[id] = db.images[id]; });
@@ -367,10 +400,10 @@
       return skipped;
     }
 
-    /** Remember the revs we are now in sync with. Skipped records keep their old base rev. */
-    function recordBase(merged, skipped) {
+    /** Remember the revs we are now in sync with (revsOf the database on disk). Skipped records keep their old base rev. */
+    function recordBase(revs, skipped) {
       const old = base;
-      base = revsOf(merged);
+      base = revs;
       if (skipped) {
         K.forEach(kind => skipped[kind].forEach(id => {
           if (old[kind][id] === undefined) delete base[kind][id]; else base[kind][id] = old[kind][id];
@@ -393,7 +426,7 @@
           settleUnsure(head);
           const headRev = merge.revFromHead(head);
           const looksTim = /"schema"\s*:\s*"tim-db"/.test(head);
-          let mergedDb, conflicts = [], fast = false;
+          let mergedDb, conflicts = [], fast = false, written = null;
           let disk = null;
           if (!head.trim()) {
             fast = true;   // empty file (new, or emptied by someone) → write our full copy
@@ -412,21 +445,24 @@
             const r = merge.mergeForSave(disk, S.db, base, t);
             mergedDb = r.merged; conflicts = conflicts.concat(r.conflicts);
             mergedDb.rev = (disk.rev || 0) + 1;
+            written = {};
+            K.forEach(kind => { written[kind] = new Set(Array.from(t[kind]).filter(id => S.db[kind][id] && mergedDb[kind][id] === S.db[kind][id])); });
           }
           mergedDb.updated_at = util.nowIso();
           merge.pruneImages(mergedDb, keepImageIds());
+          // the revs as written: the live records can change while the write is on its way (undo puts older ones back)
           attempt = { updated_at: mergedDb.updated_at, base: revsOf(mergedDb) };
           await S.backend.write(merge.serializeDb(mergedDb));
           forceMerge = false;
           conflictStreak = 0;
           let skipped = null;
           if (mergedDb !== S.db) {
-            skipped = adopt(mergedDb, conflicts);
+            skipped = adopt(mergedDb, conflicts, written);
             S.db.rev = mergedDb.rev; S.db.updated_at = mergedDb.updated_at;
           } else if (conflicts.length) {
             S.conflicts = S.conflicts.concat(conflicts.map(c => Object.assign({ at: util.nowIso() }, c)));
           }
-          recordBase(mergedDb, skipped);
+          recordBase(attempt.base, skipped);
           setStatus(hasDirty() ? 'dirty' : 'saved');
           if (S.onSaved) {
             // what this save wrote (records, deletions, images, settings) — e.g. to copy it elsewhere
@@ -493,7 +529,7 @@
         const skipped = adopt(disk, []);
         S.db.rev = disk.rev; S.db.updated_at = disk.updated_at;
         forceMerge = false;          // in sync with the disk now (recordBase re-arms it for skipped records)
-        recordBase(disk, skipped);
+        recordBase(revsOf(disk), skipped);
         setStatus(hasDirty() ? 'dirty' : 'saved');
         emit();
         return true;
