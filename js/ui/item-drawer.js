@@ -390,8 +390,9 @@
               <div title=${lowC ? '低於最小壓縮率 ' + cc.rec.min + '%：接觸可能不足' : ''}><div class="k">壓縮率 min</div><div class=${cx('v', lowC && 'text-err')}>${cc.min == null ? '—' : util.fmt(cc.min, 1) + '%'}${lowC ? html`<span class="low-c">＜ ${cc.rec.min}%</span>` : null}</div></div>
               <div><div class="k">壓縮率 nom</div><div class="v">${cc.nom == null ? '—' : util.fmt(cc.nom, 1) + '%'}</div></div>
               <div><div class="k">壓縮率 max</div><div class="v">${cc.max == null ? '—' : util.fmt(cc.max, 1) + '%'}</div></div>
-              <div title=${basisTxt(cc.pressure)}><div class="k">壓力 max</div><div class="v">${cc.pressure ? psiTxt(cc.pressure) + ' psi' : html`<span class=${sug ? 'text-warn' : 'muted'} style="font-size:12px">${mat ? '材料無曲線' : '未連結材料'}</span>`}</div></div>
-              <div><div class="k">判定</div><div class="v">${tag(cc.status)}</div></div>
+              <div title=${basisTxt(cc.pressure) + (cc.pressure && !cc.tol ? '；材料沒有厚度公差，以標稱厚度計算' : '')}><div class="k">壓力 max</div><div class="v">${cc.pressure ? psiTxt(cc.pressure) + ' psi' : html`<span class=${sug ? 'text-warn' : 'muted'} style="font-size:12px">${mat ? '材料無曲線' : '未連結材料'}</span>`}</div></div>
+              <div title=${cc.pending ? '壓力未判定：' + cc.pending : ''}><div class="k">判定</div><div class="v">${cc.pending
+                ? html`${cc.status === 'ok' ? html`<span class="tag tag-ok">壓縮 OK</span>` : tag(cc.status)} <span class="tag tag-info">壓力未判定</span>` : tag(cc.status)}</div></div>
             </div>
             ${cc.comps.length > 1 && cc.gap.source === 'stack' ? html`<div class="muted" style="font-size:11.5px;margin-top:6px">上方是全部元件合併的最壞值（min 取最鬆的元件、max 取最緊的元件）；每顆元件的範圍見下圖與下表。</div>` : null}
             <${RangeBar} cc=${cc} />
@@ -406,11 +407,12 @@
                 <td class="r mono" title=${basisTxt(r.pMax)}>${r.pMax ? (r.pMin ? psiTxt(r.pMin) + ' ~ ' : '') + psiTxt(r.pMax) : '—'}</td>
                 <td class="r mono">${r.force == null ? '—' : util.fmt(r.force, 1)}</td>
                 <td class="r mono" title=${r.allow && r.allow.unit !== 'psi' && r.allow.psi != null ? '= ' + util.fmt(r.allow.psi, 1) + ' psi' : ''}>${r.exempt ? html`<span class="muted">不需</span>` : r.allow ? util.fmt(r.allow.value) + ' ' + r.allow.unit : html`<span class="muted">未填</span>`}${r.ratio != null ? html`<div class="muted" style="font-size:10.5px">${util.fmt(r.ratio, 0)}%</div>` : null}</td>
-                <td>${r.exempt ? html`<span class="tag tag-mute" title=${schema.loadType(r.loadType).why}>不檢核</span>` : tag(r.status)}</td>
+                <td>${r.exempt ? html`<span class="tag tag-mute" title=${schema.loadType(r.loadType).why}>不檢核</span>` : r.status === 'na' ? html`<span class="muted" title=${r.msg || r.pNote}>${r.pending ? '未判定' : r.pNote}</span>` : tag(r.status)}</td>
               </tr>`)}</tbody>
             </table>` : null}
             ${cc.msgs.length ? html`<ul style="margin:8px 0 0 18px;font-size:12px">${cc.msgs.map((m, i) => html`<li class=${cc.levels[i] === 'error' ? 'text-err' : 'text-warn'}>${m}</li>`)}</ul>` : null}
             ${cc.notes.length ? html`<ul style="margin:6px 0 0 18px;font-size:12px" class="muted">${cc.notes.map(m => html`<li>${m}</li>`)}</ul>` : null}
+            ${cc.tol && cc.pressure ? html`<div class="muted mt8 p-thick" style="font-size:11.5px">壓力以最厚的 pad 計算：${util.fmt(it.size.t)} mm ＋ ${util.fmt(cc.tol)}% = ${util.fmt(cc.tMax, 3)} mm，壓縮 ${util.fmt(cc.cPress, 1)}%（材料庫的厚度公差）。壓縮率 min / nom / max 以標稱厚度計。</div>` : null}
             ${cc.pressure && cc.pressure.basis !== 'exact' ? html`<div class="muted mt8" style="font-size:11.5px">壓力${basisTxt(cc.pressure)}（材料庫沒有 ${util.fmt(it.size.t)} mm 的曲線）。</div>` : null}`
             : !dispense ? html`<div class="muted mt8" style="font-size:12px">填入 T 與設計間距（或手動間隙）後自動計算。</div>` : null}
         </${Sec}>

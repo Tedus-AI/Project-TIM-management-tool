@@ -47,6 +47,9 @@
     return Math.round((t - g) / t * 100 * 1e4) / 1e4;   // 4 decimals: (3-2.7)/3 must be exactly 10 %
   }
 
+  /** Thickness tolerance of a material (± %, sheet materials); empty = 0. */
+  const thicknessTol = mat => (mat && fin(mat.thickness_tol_pct) ? Math.abs(mat.thickness_tol_pct) : 0);
+
   /**
    * Minimum compression (contact) for an item: item override (manual) → generic default for the TIM type
    * (settings.generic_comp). Over-compression is judged by pressure, so there is no upper limit.
@@ -205,20 +208,28 @@
    * Gap / compression / pressure check for one item.
    *  - compression C = (T − g) / T: C_min uses the largest gap, C_max the smallest; C_min below the minimum
    *    (item override → generic 10 %) or ≤ 0 (no contact) → error (Fail)
-   *  - pressure: per covered component, from the material's deflection curves at C_max, against the
-   *    component's allowable load: > 100 % → error (Fail), ≥ settings.pressure_warn_pct → warn
+   *  - pressure: per covered component, from the material's deflection curves at the tightest fit (smallest gap,
+   *    thickest pad: T + the material's thickness tolerance → cPress), against the component's allowable load:
+   *    > 100 % → error (Fail), ≥ settings.pressure_warn_pct → warn. The curve is the one of the nominal T; the
+   *    compression figures and their judgement stay at the nominal T.
    * status: 'na' (no data), 'ok', 'warn', 'error' (compression and pressure); cStatus: compression alone.
+   * pending: '' or why the pressure could not be judged (short text). status 'ok' with pending set means only
+   *    the compression is known to be fine — show it as 壓力未判定, never as a plain OK.
    * comps: per-component rows — gap, compression (cMin / cNom / cMax, cStatus), pressure (pMin / pMax, allow, ratio,
-   * status = the pressure judgement; exempt = 受壓類型 not judged; pNote = why it was not judged, short).
+   * status = the pressure judgement; exempt = 受壓類型 not judged; pNote = why it was not judged, short;
+   * pending = it should have been judged: not exempt, and the pad does press on it).
    */
   function compressionCheck(item, mat, settings) {
     // msgs: warning / error texts; levels[i] is the level of msgs[i] ('warn' | 'error'); notes: informational
-    const out = { min: null, nom: null, max: null, rec: null, status: 'na', cStatus: 'na', msgs: [], levels: [], notes: [], gap: null, comps: [], pressure: null };
+    const out = { min: null, nom: null, max: null, rec: null, status: 'na', cStatus: 'na', msgs: [], levels: [], notes: [], gapNotes: [], gap: null, comps: [], pressure: null,
+      tol: 0, tMax: null, cPress: null, pending: '' };
     const flag = (level, text) => { out.status = worse(out.status, level); out.msgs.push(text); out.levels.push(level); };
     if (!item || schema.isDispense((mat && mat.tim_type) || item.tim_type)) return out;
     const t = item.size && item.size.t;
     const gi = out.gap = gapInfo(item);
-    if (!fin(t) || !gi.source) return out;
+    if (!fin(t) || !gi.source) { out.pending = fin(t) ? '缺間隙資料' : '缺厚度 T'; return out; }
+    out.tol = thicknessTol(mat);
+    out.tMax = out.tol ? r4(t * (1 + out.tol / 100)) : t;
     out.max = fin(gi.min) ? compressionAt(t, gi.min) : null;
     out.min = fin(gi.max) ? compressionAt(t, gi.max) : null;
     out.nom = fin(gi.nom) ? compressionAt(t, gi.nom) : null;
@@ -243,35 +254,38 @@
     };
 
     const hasCurve = curveSet(mat).length > 0;
-    out.pressure = fin(out.max) ? pressureAt(mat, t, out.max) : null;
+    const tolTxt = out.tol ? '（以最厚 ' + util.fmt(out.tMax, 3) + ' mm 計）' : '';
+    out.cPress = fin(gi.min) ? compressionAt(out.tMax, gi.min) : null;
+    out.pressure = fin(out.cPress) ? pressureAt(mat, t, out.cPress) : null;
     out.comps = gi.comps.map(x => {
       const row = { id: x.id, part: x.c.part, refdes: x.c.refdes, h: x.h, gap: { min: x.min, nom: x.nom, max: x.max },
         cMin: fin(x.max) ? compressionAt(t, x.max) : null, cNom: fin(x.nom) ? compressionAt(t, x.nom) : null, cMax: fin(x.min) ? compressionAt(t, x.min) : null,
-        pMin: null, pMax: null, area: contactArea(item, x.c), force: null, allow: null, ratio: null, status: 'na', msg: '',
-        loadType: x.c.load_type || '', exempt: false, cStatus: 'na', pNote: '' };
+        cPress: fin(x.min) ? compressionAt(out.tMax, x.min) : null, pMin: null, pMax: null, area: contactArea(item, x.c), force: null, allow: null, ratio: null, status: 'na', msg: '',
+        loadType: x.c.load_type || '', exempt: false, cStatus: 'na', pNote: '', pending: false };
       row.cStatus = cJudge(row.cMin, row.cMax);
       // 受壓類型: E-PAD / QFN / LGA / leaded → the pressure is computed and shown, the allowable load is not judged
       const lt = schema.loadType(x.c.load_type);
       row.exempt = !!(lt && !lt.check);
       row.allow = row.exempt ? null : allowPsi(x.c, row.area);
-      if (fin(row.cMax) && row.cMax > 0) row.pMax = pressureAt(mat, t, row.cMax);
+      const pressed = fin(row.cPress) && row.cPress > 0;
+      if (pressed) row.pMax = pressureAt(mat, t, row.cPress);
       if (fin(row.cMin) && row.cMin > 0) row.pMin = pressureAt(mat, t, row.cMin);
       if (row.pMax) row.force = forceN(row.pMax.psi, row.area);
       const name = [x.c.part, x.c.refdes].filter(Boolean).join(' ') || '元件';
       if (lt && lt.check && !row.allow) row.msg = lt.short + ' 需檢核耐壓：請填元件規格書的 max static load';
       else if (row.allow && row.allow.needsArea) row.msg = '耐壓以力表示，需要封裝尺寸（L × W）才能換算壓力';
-      else if (row.allow && !row.pMax && fin(row.cMax) && row.cMax > 0) row.msg = hasCurve ? '' : '材料沒有壓力–壓縮曲線，無法判定是否過壓';
+      else if (row.allow && !row.pMax && pressed) row.msg = hasCurve ? '' : '材料沒有壓力–壓縮曲線，無法判定是否過壓';
       else if (row.allow && row.pMax && fin(row.allow.psi)) {
         row.ratio = r4(row.pMax.psi / row.allow.psi * 100);
         if (row.ratio > 100) {
           row.status = 'error';
-          row.msg = name + '：壓力' + (row.pMax.beyond ? ' > ' : ' ') + util.fmt(row.pMax.psi, 1) + ' psi 超過耐壓 ' + util.fmt(row.allow.psi, 1) + ' psi';
+          row.msg = name + '：壓力' + (row.pMax.beyond ? ' > ' : ' ') + util.fmt(row.pMax.psi, 1) + ' psi 超過耐壓 ' + util.fmt(row.allow.psi, 1) + ' psi' + tolTxt;
         } else if (row.pMax.beyond) {
           row.status = 'warn';
-          row.msg = name + '：壓縮 ' + util.fmt(row.cMax, 1) + '% 超出材料曲線範圍（> ' + util.fmt(row.pMax.psi, 1) + ' psi），無法確認是否過壓';
+          row.msg = name + '：壓縮 ' + util.fmt(row.cPress, 1) + '% 超出材料曲線範圍（> ' + util.fmt(row.pMax.psi, 1) + ' psi），無法確認是否過壓' + tolTxt;
         } else if (row.ratio >= warnPct) {
           row.status = 'warn';
-          row.msg = name + '：壓力 ' + util.fmt(row.pMax.psi, 1) + ' psi 達耐壓的 ' + util.fmt(row.ratio, 0) + '%（≥ ' + warnPct + '%）';
+          row.msg = name + '：壓力 ' + util.fmt(row.pMax.psi, 1) + ' psi 達耐壓的 ' + util.fmt(row.ratio, 0) + '%（≥ ' + warnPct + '%）' + tolTxt;
         } else row.status = 'ok';
       }
       if (row.status === 'error' || row.status === 'warn') flag(row.status, row.msg);
@@ -279,15 +293,26 @@
       // why the pressure was not judged (short, for tables)
       if (row.exempt) row.pNote = '不檢核（' + lt.short + '）';
       else if (row.status === 'na') {
-        row.pNote = !(fin(row.cMax) && row.cMax > 0) ? '未受壓' : !mat ? '未連結材料' : !hasCurve ? '材料無曲線'
+        row.pending = pressed || !fin(row.cPress);
+        row.pNote = !fin(row.cPress) ? '缺最小間隙' : !pressed ? '未受壓' : !mat ? '未連結材料' : !hasCurve ? '材料無曲線'
           : !row.allow ? '未填規格' : row.allow.needsArea ? '缺封裝尺寸' : '';
       }
       return row;
     });
     if (gi.source === 'stack' && gi.ref !== null) {
-      (item.covered || []).filter(c => !heightRange(c)).forEach(c => out.notes.push(([c.part, c.refdes].filter(Boolean).join(' ') || '元件') + '：未填元件高度，視為與基準元件同高、不含元件公差'));
+      (item.covered || []).filter(c => !heightRange(c)).forEach(c => out.gapNotes.push(([c.part, c.refdes].filter(Boolean).join(' ') || '元件') + '：未填元件高度，視為與基準元件同高、不含元件公差'));
+      out.notes = out.notes.concat(out.gapNotes);
     }
+    out.pending = pendingText(out);
     return out;
+  }
+
+  /** Why an item's pressure is not judged: "材料無曲線", or per reason with the components when they differ; '' = judged. */
+  function pendingText(cc) {
+    if (!cc.comps.length) return !fin(cc.cPress) ? '缺最小間隙' : cc.cPress > 0 ? '沒有覆蓋元件' : '';
+    const by = {};
+    cc.comps.filter(r => r.pending).forEach(r => { (by[r.pNote] = by[r.pNote] || []).push(r.refdes || r.part || '元件'); });
+    return Object.keys(by).map(k => (k === '未填規格' ? '未填元件耐壓' : k) + (by[k].length < cc.comps.length ? '（' + by[k].join('、') + '）' : '')).join('；');
   }
 
   /** 'single' (no 2nd source listed), 'unverified' (listed but none qualified) or 'ok'. */
@@ -402,8 +427,9 @@
       const cc = compressionCheck(it, mat, settings);
       if (cc.status === 'error') cc.msgs.forEach(m => add('error', 'comp_error', it, label + '：' + m));
       else if (cc.status === 'warn') cc.msgs.forEach(m => add('warn', 'comp_warn', it, label + '：' + m));
-      else if (cc.status === 'na' && !dispense && fin(it.size.t)) add('info', 'no_gap', it, label + '：未填設計間距（或手動間隙），無法檢核壓縮率');
-      cc.notes.forEach(m => add('info', 'pressure_na', it, label + '：' + m));
+      else if (cc.status === 'na' && !dispense && fin(it.size.t)) add('info', 'no_gap', it, label + '：未填設計間距（或手動間隙），無法檢核壓縮率與壓力');
+      if (cc.status !== 'na' && cc.pending) add('info', 'pressure_na', it, label + '：壓力未判定 — ' + cc.pending);
+      cc.gapNotes.forEach(m => add('info', 'no_height', it, label + '：' + m));
 
       const risk = sourceRisk(it);
       if (risk === 'single') add('warn', 'single_source', it, label + '：單一來源' + (it.sourcing_note ? '（' + it.sourcing_note + '）' : ''));
@@ -429,15 +455,16 @@
     const items = (project.items || []).filter(it => it.status !== 'obsolete');
     const placed = placedCounts(project);
     const mats = new Set();
-    let pcs = 0, single = 0, unverified = 0, placedPcs = 0, qtyWithMap = 0, compFail = 0, compWarn = 0;
+    let pcs = 0, single = 0, unverified = 0, placedPcs = 0, qtyWithMap = 0, compFail = 0, compWarn = 0, pPending = 0;
     const costByCur = {};
     let costMissing = 0;
     items.forEach(it => {
       const mat = materialOf(db, it);
       const eff = effective(it, mat);
       // compression / pressure judgement per Item: Fail (worst = error) and Warning counted apart
-      const cs = compressionCheck(it, mat, db && db.settings).status;
-      if (cs === 'error') compFail++; else if (cs === 'warn') compWarn++;
+      const cc = compressionCheck(it, mat, db && db.settings);
+      if (cc.status === 'error') compFail++; else if (cc.status === 'warn') compWarn++;
+      if (cc.pending) pPending++;
       if (eff.vendor || eff.model) mats.add((eff.vendor + '|' + eff.model).toUpperCase());
       if (fin(it.qty)) pcs += it.qty;
       const r = sourceRisk(it);
@@ -460,6 +487,7 @@
       infos: checks.filter(c => c.level === 'info').length,
       comp_fail: compFail, comp_warn: compWarn,   // Items whose compression / pressure check is Fail / Warning
       comp_issues: compFail + compWarn,
+      pressure_pending: pPending,                 // Items whose pressure could not be judged (whatever the compression says)
     };
   }
 

@@ -202,7 +202,7 @@ module.exports = [
       const st = await page.evaluate(() => { const p = Object.values(TIM.store.db.projects)[0]; const s = TIM.calc.projectStats(p, TIM.store.db); return [s.comp_fail, s.comp_warn]; });
       assert.deepEqual([fail[1], warn[1]], [st[0] + 'Item', st[1] + 'Item']);
       assert.ok(st[0] > 0 && /is-err/.test(fail[2]), 'Fail count in red');
-      assert.equal(tiles.length, 9);
+      assert.equal(tiles.length, 10);
     },
   },
 ];

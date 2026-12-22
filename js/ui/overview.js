@@ -8,7 +8,7 @@
   const A = () => TIM.actions;
 
   function Readout(props) {
-    return html`<div class=${cx('readout', props.tone && 'is-' + props.tone)}>
+    return html`<div class=${cx('readout', props.wide && 'wide', props.tone && 'is-' + props.tone)}>
       <div class="k">${props.k}${props.info ? html` <${InfoDot}>${props.info}</${InfoDot}>` : null}</div>
       <div class="v">${props.v}${props.unit ? html`<small>${props.unit}</small>` : null}</div>
       ${props.d ? html`<div class="d">${props.d}</div>` : null}
@@ -112,7 +112,9 @@
                 info="間隙與壓力檢核判定 Fail 的 Item 數（一個 Item 只算一次）。" />
               <${Readout} k="壓縮 / 壓力 Warning" v=${s.comp_warn} unit="Item" tone=${s.comp_warn ? 'warn' : 'ok'} d=${'壓力達耐壓 ' + (st.db.settings.pressure_warn_pct || 80) + '% 以上或超出材料曲線'}
                 info="間隙與壓力檢核判定 Warning 的 Item 數（沒有 Fail，但需要注意）。" />
-              <${Readout} k="位置圖放置" v=${p.views.length ? s.placed + '/' + s.qty_total : '—'} unit=${p.views.length ? 'pcs' : ''}
+              <${Readout} k="壓力未判定" v=${s.pressure_pending} unit="Item" tone=${s.pressure_pending ? 'info' : 'ok'} d="缺材料曲線、元件耐壓或間隙資料"
+                info="資料不足、還不知道會不會過壓的 Item 數，不管壓縮率是否合格；缺什麼列在下方待處理事項。受壓類型不檢核（E-PAD 類）、未接觸與點膠類不計。" />
+              <${Readout} wide=${true} k="位置圖放置" v=${p.views.length ? s.placed + '/' + s.qty_total : '—'} unit=${p.views.length ? 'pcs' : ''}
                 tone=${p.views.length && s.placed !== s.qty_total ? 'warn' : null} d=${p.views.length ? p.views.length + ' 張位置圖' : '尚未建立位置圖'} />
             </div>
           </div>

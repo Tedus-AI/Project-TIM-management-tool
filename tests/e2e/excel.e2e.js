@@ -61,7 +61,8 @@ module.exports = [
         const ws = wb.getWorksheet('TIM List');
         const row = r => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(c => ws.getCell(r, c).text);
         const heads = n => wb.getWorksheet(n).getRow(1).values.slice(1);
-        return { head: row(1), first: row(2), a8: row(10), comp: heads('Components'), gap: heads('Gap & Compression'), single: ws.getCell(2, 11).fill.fgColor.argb, rot: ws.getCell(2, 1).alignment.textRotation };
+        const a5 = () => { const g = wb.getWorksheet('Gap & Compression'), h = heads('Gap & Compression'); let v = null; g.eachRow(r => { if (r.getCell(1).text === 'A5') v = ['Judge', 'Remarks'].map(k => r.getCell(h.indexOf(k) + 1).text); }); return v; };
+        return { head: row(1), first: row(2), a8: row(10), comp: heads('Components'), gap: heads('Gap & Compression'), judge: a5(), single: ws.getCell(2, 11).fill.fgColor.argb, rot: ws.getCell(2, 1).alignment.textRotation };
       }, b64);
       // the existing Excel's columns with the TIM 清單's names: k after Model, Note → 覆蓋元件
       assert.deepEqual(cells.head, ['Location', 'Item', 'Used On', 'Vendor', 'Model', 'k (W/m·K)', 'Size', "Q'ty", 'Delta Part No.', '覆蓋元件', '2nd source']);
@@ -69,7 +70,9 @@ module.exports = [
       assert.equal(cells.a8[1], 'A8'); assert.equal(cells.a8[2], 'PWR/DDR'); assert.equal(cells.a8[5], '7.5'); assert.equal(cells.a8[10], 'Vendor-C TP-750');
       assert.equal(cells.single, 'FFF9CBF0', 'single-source cell is pink');
       assert.deepEqual(cells.comp, ['Item', 'Location', 'Part', 'RefDes', 'Qty', 'Category', 'Load type', 'Pkg L*W (mm)', 'Note']);
+      assert.deepEqual(cells.gap.slice(0, 4), ['Item', 'T (mm)', 'T tol ±%', 'Design gap']);
       assert.deepEqual(cells.gap.slice(-4), ['Pressure max (psi)', 'Judge', 'Area (mm²)', 'Remarks']);
+      assert.deepEqual(cells.judge, ['壓力未判定', '壓力未判定：材料無曲線'], 'A5: the compression alone is not an OK');
       assert.equal(cells.rot, 90);
     },
   },

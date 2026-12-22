@@ -327,7 +327,7 @@ mark { background: #FFE58A; color: inherit; padding: 0 1px; border-radius: 2px; 
 .readouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); background: var(--surface); }
 .readout { padding: 12px 14px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); min-width: 0; }
 .readout:nth-child(3n) { border-right: none; }
-.readout:nth-last-child(-n+3) { border-bottom: none; }
+.readout.wide { grid-column: 1 / -1; border-right: none; border-bottom: none; }
 .readout .k { font-size: 11px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .readout .v { font-family: var(--font-heading); font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .readout .v small { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-left: 3px; }
@@ -335,6 +335,7 @@ mark { background: #FFE58A; color: inherit; padding: 0 1px; border-radius: 2px; 
 .readout.is-warn .v { color: var(--warn); }
 .readout.is-err .v { color: var(--err); }
 .readout.is-ok .v { color: var(--ok); }
+.readout.is-info .v { color: var(--info); }
 .checks { border: 1px solid var(--line); background: var(--surface); max-height: 520px; overflow: auto; }
 .check-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; cursor: pointer; }
 .check-row:last-child { border-bottom: none; }

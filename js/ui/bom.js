@@ -78,7 +78,7 @@
       add({ key: 'pressure', group: 'mech', label: '壓力 max', sub: 'psi', width: 80, kind: 'calc', align: 'r',
         text: (it, ctx) => (ctx.comp.pressure ? (ctx.comp.pressure.beyond ? '> ' : '') + fmtNum(ctx.comp.pressure.psi, 1) : ''),
         cls: (it, ctx) => (ctx.comp.comps.some(r => r.status === 'error') ? 'c-err' : ctx.comp.comps.some(r => r.status === 'warn') ? 'c-warn' : ''),
-        title: () => '材料壓力–壓縮曲線在最大壓縮率的壓力；與元件耐壓的比較在 Item 詳細' });
+        title: (it, ctx) => (ctx.comp.pending ? '壓力未判定：' + ctx.comp.pending + '\n' : '') + '材料壓力–壓縮曲線在最緊時（間隙最小、pad 最厚）的壓力；與元件耐壓的比較在 Item 詳細' });
       add({ key: 'area', group: 'mech', label: '面積', sub: 'mm²', width: 74, kind: 'calc', align: 'r', text: it => fmtNum(calc.padArea(it), 1), title: () => 'TIM 面積 L × W' });
     }
     if (groups.supply) {

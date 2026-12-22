@@ -341,6 +341,7 @@
       dielectric_kv_mm: null, volume_resistivity: '', dk: null, dk_freq: '', absorber_freq: '',
       ul94: '', silicone: '', outgassing: '',
       comp_rec_min: null, comp_rec_max: null, thickness_options: '',
+      thickness_tol_pct: null,   // ± % (sheet materials): the pressure check uses the thickest pad
       shelf_life_months: null, storage: '',
       rohs: null, reach: null, halogen_free: null,
       datasheet_url: '', datasheet_rev: '',   // legacy (link field removed; shown read-only when set)
@@ -522,7 +523,7 @@
   function normalizeMaterial(m) {
     const o = Object.assign(newMaterial({ id: m && m.id ? m.id : undefined }), isObj(m) ? m : {});
     ['k', 'impedance', 'hardness', 'density', 'temp_min', 'temp_max', 'dielectric_kv_mm', 'dk',
-      'comp_rec_min', 'comp_rec_max', 'shelf_life_months', 'moq', 'lead_time_wk'].forEach(k => { o[k] = numOrNull(o[k]); });
+      'comp_rec_min', 'comp_rec_max', 'thickness_tol_pct', 'shelf_life_months', 'moq', 'lead_time_wk'].forEach(k => { o[k] = numOrNull(o[k]); });
     if (!TIM_TYPES.some(t => t.v === o.tim_type)) o.tim_type = 'pad';
     if (!hasParts(o.tim_type) || !PARTS.some(x => x.v === o.parts)) o.parts = '';
     o.pressure_curves = normalizeCurves(o.pressure_curves);

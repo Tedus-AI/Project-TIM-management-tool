@@ -121,7 +121,8 @@
       overview: stats.errors ? { n: stats.errors, cls: 'err' } : stats.warns ? { n: stats.warns, cls: 'warn' } : null,
       bom: { n: p.items.length },
       map: { n: p.views.length },
-      analysis: stats.comp_fail ? { n: stats.comp_fail, cls: 'err' } : stats.comp_warn ? { n: stats.comp_warn, cls: 'warn' } : null,
+      analysis: stats.comp_fail ? { n: stats.comp_fail, cls: 'err' } : stats.comp_warn ? { n: stats.comp_warn, cls: 'warn' }
+        : stats.pressure_pending ? { n: stats.pressure_pending, cls: 'info', title: '壓力未判定 ' + stats.pressure_pending + ' 項' } : null,
       prep: (p.preps || []).some(x => x.status === 'draft') ? { n: p.preps.filter(x => x.status === 'draft').length, cls: 'info' } : null,
       log: { n: p.changelog.length },
     };
@@ -162,7 +163,7 @@
         <nav class="tabs" role="tablist">
           ${TABS.map(t => html`<button role="tab" aria-selected=${tab === t.id} class=${cx('tab', tab === t.id && 'active')} onClick=${() => go('p/' + p.id + '/' + t.id)}>
             <${Icon} name=${t.icon} size=${14} /> ${t.label}
-            ${counts[t.id] ? html`<span class=${cx('count', counts[t.id].cls)}>${counts[t.id].n}</span>` : null}
+            ${counts[t.id] ? html`<span class=${cx('count', counts[t.id].cls)} title=${counts[t.id].title || ''}>${counts[t.id].n}</span>` : null}
           </button>`)}
         </nav>
       </div>

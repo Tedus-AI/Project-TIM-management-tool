@@ -230,19 +230,20 @@
       const mat = calc.materialOf(db, it);
       const cc = calc.compressionCheck(it, mat, db.settings);
       const g = cc.gap || calc.gapInfo(it);
-      gt.push([it.item_no, it.size.t, it.gap_design.nom, it.gap_design.plus, it.gap_design.minus, (g.source === 'stack' && g.flat ? '設計間距（同一平面）' : { stack: '設計間距', manual: '手動' }[g.source]) || '',
+      gt.push([it.item_no, it.size.t, cc.tol || null, it.gap_design.nom, it.gap_design.plus, it.gap_design.minus, (g.source === 'stack' && g.flat ? '設計間距（同一平面）' : { stack: '設計間距', manual: '手動' }[g.source]) || '',
         g.min, g.nom, g.max, r1(cc.min), r1(cc.nom), r1(cc.max),
         cc.rec ? cc.rec.min + ' (' + { item: '手動', generic: '預設' }[cc.rec.source] + ')' : '', psi(cc.pressure),
-        JUDGE[cc.status], r1(calc.padArea(it)), cc.msgs.concat(cc.notes).join('；')]);
+        cc.pending && (cc.status === 'ok' || cc.status === 'na') ? '壓力未判定' : JUDGE[cc.status], r1(calc.padArea(it)),
+        cc.msgs.concat(cc.pending ? ['壓力未判定：' + cc.pending] : [], cc.notes).join('；')]);
       cc.comps.forEach(r => prs.push([it.item_no, r.part, r.refdes, loadLabel(r.loadType), r.h ? r.h.min : null, r.h ? r.h.nom : null, r.h ? r.h.max : null,
-        r.gap.min, r.gap.nom, r.gap.max, r1(r.cMin), r1(r.cMax), psi(r.pMin), psi(r.pMax), r1(r.force),
-        r.exempt ? '不需' : r.allow ? r.allow.value + ' ' + r.allow.unit : '', r.allow && r.allow.psi != null ? r1(r.allow.psi) : null, r.ratio == null ? null : util.round(r.ratio, 0), r.exempt ? '不檢核' : JUDGE[r.status], r.msg]));
+        r.gap.min, r.gap.nom, r.gap.max, r1(r.cMin), r1(r.cMax), r1(r.cPress), psi(r.pMin), psi(r.pMax), r1(r.force),
+        r.exempt ? '不需' : r.allow ? r.allow.value + ' ' + r.allow.unit : '', r.allow && r.allow.psi != null ? r1(r.allow.psi) : null, r.ratio == null ? null : util.round(r.ratio, 0), r.exempt ? '不檢核' : r.pending ? '未判定' : r.status === 'na' ? r.pNote : JUDGE[r.status], r.msg || (r.pending ? r.pNote : '')]));
     });
-    addSheet(wb, 'Gap & Compression', ['Item', 'T (mm)', 'Design gap', 'Gap tol +', 'Gap tol −', 'Gap source', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp nom %', 'Comp max %', 'Min comp %', 'Pressure max (psi)', 'Judge', 'Area (mm²)', 'Remarks'],
-      gt, [8, 7, 9, 7, 7, 10, 8, 8, 8, 10, 10, 10, 13, 14, 9, 10, 50]);
+    addSheet(wb, 'Gap & Compression', ['Item', 'T (mm)', 'T tol ±%', 'Design gap', 'Gap tol +', 'Gap tol −', 'Gap source', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp nom %', 'Comp max %', 'Min comp %', 'Pressure max (psi)', 'Judge', 'Area (mm²)', 'Remarks'],
+      gt, [8, 7, 8, 9, 7, 7, 10, 8, 8, 8, 10, 10, 10, 13, 14, 11, 10, 50]);
     if (prs.length) {
-      addSheet(wb, 'Pressure', ['Item', 'Component', 'RefDes', 'Load type', 'H min', 'H nom', 'H max', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp max %', 'Pressure min (psi)', 'Pressure max (psi)', 'Force max (N)', 'Allowable', 'Allowable (psi)', 'Ratio %', 'Judge', 'Remarks'],
-        prs, [8, 16, 12, 18, 7, 7, 7, 8, 8, 8, 10, 10, 13, 13, 11, 12, 12, 8, 9, 50]);
+      addSheet(wb, 'Pressure', ['Item', 'Component', 'RefDes', 'Load type', 'H min', 'H nom', 'H max', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp max %', 'Comp max % (thickest pad)', 'Pressure min (psi)', 'Pressure max (psi)', 'Force max (N)', 'Allowable', 'Allowable (psi)', 'Ratio %', 'Judge', 'Remarks'],
+        prs, [8, 16, 12, 18, 7, 7, 7, 8, 8, 8, 10, 10, 14, 13, 13, 11, 12, 12, 8, 9, 50]);
     }
 
     // Changelog
