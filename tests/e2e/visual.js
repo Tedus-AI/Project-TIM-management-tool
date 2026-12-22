@@ -21,8 +21,6 @@ const { start, stop, openWithDemo, ROOT } = require('./helpers');
     await shot('04-drawer-top');
     await page.click('.drawer-nav a:has-text("間隙壓縮")');
     await shot('05-drawer-gap');
-    await page.click('.drawer-nav a:has-text("熱估算")');
-    await shot('06-drawer-thermal');
     await page.keyboard.press('Escape');
     await page.click('.proj-head-actions button:has-text("匯出 Excel")');
     await shot('07-export-modal');

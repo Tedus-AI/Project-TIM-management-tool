@@ -61,7 +61,7 @@
       <div class="divider"></div>
       <label class="check"><input type="checkbox" checked=${images} onChange=${e => setImages(e.target.checked)} /> 在表格下方附上位置標註圖（與畫面相同的標籤與引線）</label>
       <div style="height:8px"></div>
-      <label class="check"><input type="checkbox" checked=${details} onChange=${e => setDetails(e.target.checked)} /> 附加明細工作表：Components、2nd Source、Gap & Thermal、Changelog、Project</label>
+      <label class="check"><input type="checkbox" checked=${details} onChange=${e => setDetails(e.target.checked)} /> 附加明細工作表：Components、2nd Source、Gap & Compression、Pressure、Changelog、Project</label>
       ${hiddenNode}
     </${Modal}>`;
   }

@@ -47,13 +47,6 @@
     return Math.round((t - g) / t * 100 * 1e4) / 1e4;   // 4 decimals: (3-2.7)/3 must be exactly 10 %
   }
 
-  /** Heat through the TIM for one component: power × top-side fraction (blank fraction = 100 %). */
-  function timPower(c) {
-    if (!c || !fin(c.power_w)) return null;
-    const f = fin(c.top_pct) ? c.top_pct : 100;
-    return c.power_w * f / 100;
-  }
-
   /**
    * Minimum compression (contact) for an item: item override (manual) → generic default for the TIM type
    * (settings.generic_comp). Over-compression is judged by pressure, so there is no upper limit.
@@ -297,48 +290,6 @@
     return out;
   }
 
-  /**
-   * TIM thermal estimate per covered-component entry:
-   *  t_c = min(gap_nom, T) (or BLT for dispensed TIM), A_eff = min(pad area, component top area)
-   *  R = t_c[mm]·1000 / (k·A[mm²])  [°C/W],  ΔT = P_TIM·R,  P_TIM = P × top-side fraction
-   * Returns { k, t_c, area, R_pad, rows:[{part, qty, power, area, R, dT}], dt_max } (nulls when data missing).
-   */
-  function thermalEstimate(item, mat) {
-    const eff = effective(item, mat);
-    const k = eff.k;
-    const dispense = schema.isDispense(eff.tim_type);
-    let t_c = null, t_src = '';
-    const gi = gapInfo(item);
-    const T = item.size && item.size.t;
-    if (dispense) {
-      if (fin(item.dispense && item.dispense.blt)) { t_c = item.dispense.blt; t_src = 'blt'; }
-      else if (fin(gi.nom)) { t_c = gi.nom; t_src = 'gap'; }
-    } else {
-      if (fin(T) && fin(gi.nom)) { t_c = Math.min(T, gi.nom); t_src = 'gap'; }
-      else if (fin(T)) { t_c = T; t_src = 'thickness'; }   // no gap data → uncompressed thickness (conservative)
-    }
-    const aPad = padArea(item);
-    const res = { k, t_c, t_src, area: aPad, R_pad: null, rows: [], dt_max: null, contact: true };
-    if (!dispense && fin(T) && fin(gi.nom) && gi.nom >= T) res.contact = false;
-    const R = (area, tc) => (fin(k) && k > 0 && fin(tc) && fin(area) && area > 0) ? tc * 1000 / (k * area) : null;
-    res.R_pad = R(aPad, t_c);
-    const compGap = {};
-    if (gi.source === 'stack') gi.comps.forEach(x => { compGap[x.id] = x.nom; });
-    (item.covered || []).forEach(c => {
-      const aPkg = fin(c.pkg_l) && fin(c.pkg_w) ? c.pkg_l * c.pkg_w : null;
-      let area = aPad;
-      if (fin(aPkg)) area = fin(aPad) ? Math.min(aPad, aPkg) : (dispense ? aPkg : null);
-      // stack-up: each component has its own nominal gap (taller component → thinner TIM)
-      const tc = !dispense && fin(T) && fin(compGap[c.id]) ? Math.min(T, compGap[c.id]) : t_c;
-      const r = R(area, tc);
-      const p = timPower(c);
-      const dT = fin(r) && fin(p) ? r * p : null;
-      res.rows.push({ id: c.id, part: c.part, refdes: c.refdes, qty: c.qty, power_total: fin(c.power_w) ? c.power_w : null, top_pct: fin(c.top_pct) ? c.top_pct : null, power: p, area, t_c: tc, R: r, dT });
-      if (fin(dT) && (res.dt_max === null || dT > res.dt_max)) res.dt_max = dT;
-    });
-    return res;
-  }
-
   /** 'single' (no 2nd source listed), 'unverified' (listed but none qualified) or 'ok'. */
   function sourceRisk(item) {
     const list = (item && item.sources || []).filter(s => s.status !== 'rejected' && (s.vendor || s.model));
@@ -444,7 +395,6 @@
         if (mat.avl_status === 'eol') add('error', 'mat_eol', it, label + '：材料 ' + mat.vendor + ' ' + mat.model + ' 已 EOL');
         else if (mat.avl_status === 'not_approved') add('warn', 'mat_not_approved', it, label + '：材料未承認');
         else if (mat.avl_status === 'qualifying') add('info', 'mat_qualifying', it, label + '：材料承認中');
-        if (!fin(mat.k)) add('info', 'no_k', it, label + '：材料庫未填 k 值，無法估算熱阻');
         if (mat.silicone === 'silicone' && (it.used_on || []).includes('OPT')) add('warn', 'silicone_opt', it, label + '：矽系材料用在光學元件，注意矽油揮發污染');
         if ((it.used_on || []).includes('PWR') && !fin(mat.dielectric_kv_mm)) add('info', 'pwr_dielectric', it, label + '：電源元件用料，建議確認材料絕緣耐壓');
       }
@@ -465,10 +415,6 @@
       const cq = coveredQty(it);
       if ((it.covered || []).length && fin(it.qty) && cq !== it.qty) {
         add('info', 'covered_qty', it, label + '：覆蓋元件共 ' + cq + ' 顆，Q\'ty ' + it.qty + ' 片（一片對一顆時應相等）');
-      }
-      const th = thermalEstimate(it, mat);
-      if (fin(th.dt_max) && th.dt_max >= (settings.dt_warn || 10)) {
-        add('warn', 'dt_high', it, label + '：TIM 溫升估算 ' + util.fmt(th.dt_max, 1) + ' °C（≥ ' + (settings.dt_warn || 10) + ' °C）');
       }
       if (it.validation && it.validation.result === 'ng') add('error', 'validation_ng', it, label + '：拆機驗證 NG');
     });
@@ -671,8 +617,6 @@
    */
   const COMP_GROUPS = [
     { key: 'cat', label: '類別', fields: ['cat'] },
-    { key: 'power', label: '功耗', fields: ['power_w'] },
-    { key: 'top', label: '頂面 %', fields: ['top_pct'] },
     { key: 'pkg', label: '封裝', fields: ['pkg_l', 'pkg_w'] },
     { key: 'height', label: '高度', fields: ['h_min', 'h_nom', 'h_max'] },
     { key: 'allow', label: '耐壓', fields: ['p_allow', 'p_unit'], has: ['p_allow'] },
@@ -766,15 +710,13 @@
     return patch;
   }
 
-  /** "RF · 功耗 5 W · 封裝 11 × 7 · 高度 1.1 / 1.2 / 1.3 · 耐壓 1 kgf" — the filled groups of a component. */
+  /** "RF · 封裝 11 × 7 · 高度 1.1 / 1.2 / 1.3 · 耐壓 1 kgf" — the filled groups of a component. */
   function componentSummary(v, opts) {
     const o = opts || {};
     const f = x => (fin(x) ? util.fmt(x, 4) : '—');
     const out = [];
     if (o.cat !== false && v.cat) out.push(v.cat);
     if (schema.loadType(v.load_type)) out.push(schema.loadType(v.load_type).short);
-    if (fin(v.power_w)) out.push('功耗 ' + f(v.power_w) + ' W');
-    if (fin(v.top_pct)) out.push('頂面 ' + f(v.top_pct) + '%');
     if (fin(v.pkg_l) || fin(v.pkg_w)) out.push('封裝 ' + f(v.pkg_l) + ' × ' + f(v.pkg_w));
     if (['h_min', 'h_nom', 'h_max'].some(k => fin(v[k]))) out.push('高度 ' + ['h_min', 'h_nom', 'h_max'].map(k => f(v[k])).join(' / '));
     if (fin(v.p_allow)) out.push('耐壓 ' + f(v.p_allow) + ' ' + (v.p_unit || 'psi'));
@@ -783,7 +725,7 @@
 
   return {
     knownComponents, matchKnown, groupKnown, knownPatch, componentSummary, nameKey, COMP_GROUPS,
-    libraryMatch, materialOf, effective, padArea, compressionAt, timPower, recCompression, compressionCheck, thermalEstimate,
+    libraryMatch, materialOf, effective, padArea, compressionAt, recCompression, compressionCheck,
     designRange, heightRange, gapInfo, curveSet, pressureAt, contactArea, allowPsi, forceN, PSI_PA,
     sourceRisk, placedCount, placedCounts, coveredQty, itemCost, itemColor, locationOf, orderedItems,
     projectChecks, projectStats, materialUsage, itemDigest, makeSnapshot, diffSnapshots,

@@ -20,7 +20,7 @@ module.exports = [
       await page.evaluate(() => {
         const id = TIM.actions.createProject({ name: 'Proj-B' });
         TIM.actions.insertItems(id, [{ fields: { item_no: 'B1', covered: [TIM.schema.newCovered({
-          refdes: 'BF-7788', cat: 'RF', power_w: 3.2, pkg_l: 11, pkg_w: 7, h_min: 1.1, h_nom: 1.2, h_max: 1.3, p_allow: 1, p_unit: 'kgf' })] } }]);
+          refdes: 'BF-7788', cat: 'RF', pkg_l: 11, pkg_w: 7, h_min: 1.1, h_nom: 1.2, h_max: 1.3, p_allow: 1, p_unit: 'kgf' })] } }]);
       });
       await page.click('.proj-name:text-is("' + demo + '")');
       await page.click('.tab:has-text("TIM 清單")');
@@ -45,15 +45,15 @@ module.exports = [
       await page.keyboard.type('bf');
       await page.waitForFunction(() => document.querySelectorAll('#d-cov .suggest-row').length === 1);
       const sug = await page.locator('#d-cov .suggest-row').innerText();
-      for (const re of [/BF-7788/, /功耗 3\.2 W/, /封裝 11 × 7/, /高度 1\.1 \/ 1\.2 \/ 1\.3/, /耐壓 1 kgf/, /Proj-B \/ B1/]) assert.match(sug, re);
+      for (const re of [/BF-7788/, /封裝 11 × 7/, /高度 1\.1 \/ 1\.2 \/ 1\.3/, /耐壓 1 kgf/, /Proj-B \/ B1/]) assert.match(sug, re);
       assert.equal(await page.locator('#d-cov .suggest-row.on').count(), 0);
       await page.keyboard.press('ArrowDown');
       await page.waitForSelector('#d-cov .suggest-row.on');
       await page.keyboard.press('Enter');
       await closed();
       let c = await cov(1);
-      assert.deepEqual([c.refdes, c.part, c.cat, c.power_w, c.pkg_l, c.pkg_w, c.h_min, c.h_nom, c.h_max, c.p_allow, c.p_unit, c.qty],
-        ['BF-7788', '', 'RF', 3.2, 11, 7, 1.1, 1.2, 1.3, 1, 'kgf', 1]);
+      assert.deepEqual([c.refdes, c.part, c.cat, c.pkg_l, c.pkg_w, c.h_min, c.h_nom, c.h_max, c.p_allow, c.p_unit, c.qty],
+        ['BF-7788', '', 'RF', 11, 7, 1.1, 1.2, 1.3, 1, 'kgf', 1]);
       assert.equal(await ref(1).inputValue(), 'BF-7788');
       await page.waitForSelector('.toast:has-text("已帶入 BF-7788")');
       assert.match(await page.locator('#d-gap .h-table').innerText(), /BF-7788/);
@@ -77,7 +77,7 @@ module.exports = [
       await page.click('#d-cov .suggest-row:has-text("BUCK-8627")');
       await closed();
       c = await cov(2);
-      assert.deepEqual([c.refdes, c.part, c.cat, c.power_w, c.top_pct, c.pkg_l], ['', 'BUCK-8627', 'PWR', 0.8, 30, 4]);
+      assert.deepEqual([c.refdes, c.part, c.cat, c.pkg_l], ['', 'BUCK-8627', 'PWR', 4]);
 
       // next row: an exact RefDes is preselected, so Enter takes it
       await page.click('#d-cov button:has-text("新增元件")');
@@ -87,7 +87,7 @@ module.exports = [
       await page.keyboard.press('Enter');
       await closed();
       c = await cov(3);
-      assert.deepEqual([c.refdes, c.part, c.cat, c.power_w], ['U311', 'CLK-9492', 'DIGI', 1.2]);
+      assert.deepEqual([c.refdes, c.part, c.cat, c.pkg_l], ['U311', 'CLK-9492', 'DIGI', 9]);
 
       // a new name: Enter keeps it; a known part number typed in 元件料號 fills nothing (not keyed on the part number)
       await page.click('#d-cov button:has-text("新增元件")');
@@ -99,7 +99,7 @@ module.exports = [
       await rows.nth(4).locator('td >> nth=4 >> input').click();
       await page.waitForTimeout(200);
       c = await cov(4);
-      assert.deepEqual([c.refdes, c.part, c.power_w, c.pkg_l], ['NEW-IC-77', 'PLL-4368', null, null]);
+      assert.deepEqual([c.refdes, c.part, c.pkg_l, c.pkg_w], ['NEW-IC-77', 'PLL-4368', null, null]);
       await page.keyboard.press('Escape');
       await page.waitForSelector('.drawer', { state: 'detached' });
       // rows from the Note column / paste / import are not filled by part number either
@@ -108,7 +108,7 @@ module.exports = [
         TIM.actions.insertItems(id, [{ fields: { item_no: 'B2', covered: [TIM.schema.newCovered({ part: 'PLL-4368' })] } }]);
       });
       c = (await itemIn(page, 'Proj-B', 'B2')).covered[0];
-      assert.deepEqual([c.part, c.power_w, c.pkg_l], ['PLL-4368', null, null]);
+      assert.deepEqual([c.part, c.cat, c.pkg_l], ['PLL-4368', '', null]);
     },
   },
 ];

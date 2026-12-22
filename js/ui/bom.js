@@ -79,13 +79,7 @@
         text: (it, ctx) => (ctx.comp.pressure ? (ctx.comp.pressure.beyond ? '> ' : '') + fmtNum(ctx.comp.pressure.psi, 1) : ''),
         cls: (it, ctx) => (ctx.comp.comps.some(r => r.status === 'error') ? 'c-err' : ctx.comp.comps.some(r => r.status === 'warn') ? 'c-warn' : ''),
         title: () => '材料壓力–壓縮曲線在最大壓縮率的壓力；與元件耐壓的比較在 Item 詳細' });
-    }
-    if (groups.thermal) {
-      add({ key: 'area', group: 'thermal', label: '面積', sub: 'mm²', width: 74, kind: 'calc', align: 'r', text: (it, ctx) => fmtNum(ctx.th.area, 1) });
-      add({ key: 'power', group: 'thermal', label: 'P_TIM', sub: 'W / 顆 max', width: 78, kind: 'calc', align: 'r', text: it => { const ps = it.covered.map(calc.timPower).filter(Number.isFinite); return ps.length ? fmtNum(Math.max.apply(null, ps), 3) : ''; }, title: () => '經由 TIM 的熱量 = 功耗 × 頂面 %' });
-      add({ key: 'r', group: 'thermal', label: 'R_TIM', sub: '°C/W', width: 74, kind: 'calc', align: 'r', text: (it, ctx) => fmtNum(ctx.th.R_pad, 3) });
-      add({ key: 'dt', group: 'thermal', label: 'ΔT max', sub: '°C', width: 72, kind: 'calc', align: 'r', text: (it, ctx) => fmtNum(ctx.th.dt_max, 2),
-        cls: (it, ctx) => (ctx.th.dt_max != null && ctx.th.dt_max >= ctx.dtWarn ? 'c-warn' : '') });
+      add({ key: 'area', group: 'mech', label: '面積', sub: 'mm²', width: 74, kind: 'calc', align: 'r', text: it => fmtNum(calc.padArea(it), 1), title: () => 'TIM 面積 L × W' });
     }
     if (groups.supply) {
       add({ key: 'vendor_pn', group: 'supply', label: 'Vendor P/N', width: 120, kind: 'text', path: 'vendor_pn', mono: true });
@@ -126,11 +120,11 @@
     return null;
   }
 
-  function rowCtx(it, db, dtWarn) {
+  function rowCtx(it, db) {
     const mat = calc.materialOf(db, it);
     return {
       mat, eff: calc.effective(it, mat), comp: calc.compressionCheck(it, mat, db.settings),
-      th: calc.thermalEstimate(it, mat), risk: calc.sourceRisk(it), dtWarn,
+      risk: calc.sourceRisk(it),
     };
   }
 
@@ -193,7 +187,7 @@
   }
 
   // ───────── 顯示 / 隱藏 panel: tick columns and rows to show (this browser's view only) ─────────
-  const GROUP_LABEL = { basic: '基本', mech: '機構', thermal: '熱', supply: '供應', trace: '追溯' };
+  const GROUP_LABEL = { basic: '基本', mech: '機構', supply: '供應', trace: '追溯' };
   function HidePanel(props) {
     const { p, allCols, hidCols, hidRows } = props;
     const groups = [];
@@ -239,7 +233,7 @@
     const st = TIM.store;
     const db = st.db;
     const ro = st.readonly;
-    const [groups, setGroups] = usePref('bom_groups', { mech: false, thermal: false, supply: false, trace: false });
+    const [groups, setGroups] = usePref('bom_groups', { mech: false, supply: false, trace: false });
     const [filter, setFilter] = useState('');
     const [showObsolete, setShowObsolete] = usePref('bom_obsolete', true);
     // hidden columns (all projects) / rows (per project): this browser's view only, the data and exports are unchanged
@@ -257,7 +251,7 @@
     const dragRow = useRef(null);
     const pending = useRef(null);                       // focus request after re-render
     const openId = props.route.sub;
-    const allCols = useMemo(() => buildColumns(groups), [groups.mech, groups.thermal, groups.supply, groups.trace]);
+    const allCols = useMemo(() => buildColumns(groups), [groups.mech, groups.supply, groups.trace]);
     const hidCols = Array.isArray(hiddenCols) ? hiddenCols : [];
     const cols = useMemo(() => allCols.filter(c => c.key === 'item_no' || !hidCols.includes(c.key)), [allCols, hidCols.join(',')]);
     const hidRows = new Set((hiddenRowsAll && hiddenRowsAll[p.id]) || []);
@@ -273,14 +267,13 @@
     const shown = it => (showObsolete || it.status !== 'obsolete') && !hidRows.has(it.id);
     // Latest render values: memoised rows keep older handler closures, which must read these.
     const live = useRef({});
-    const dtWarn = db.settings.dt_warn || 10;
 
     const q = filter.trim().toUpperCase();
     const visible = calc.orderedItems(p).filter(it => shown(it) &&
       (!q || [it.item_no, it.vendor, it.model, it.delta_pn, it.vendor_pn, parse.formatCovered(it.covered), parse.formatSources(it), it.note, calc.effective(it, calc.materialOf(db, it)).model]
         .some(v => String(v || '').toUpperCase().includes(q))));
     const ctxs = {};
-    visible.forEach(it => { ctxs[it.id] = rowCtx(it, db, dtWarn); });
+    visible.forEach(it => { ctxs[it.id] = rowCtx(it, db); });
     const placed = calc.placedCounts(p);
     const hasViews = p.views.some(v => v.shapes.length);
     live.current = { p, visible, ctxs, range, cols };
@@ -729,7 +722,7 @@
         <button class="btn btn-secondary btn-sm rw-only" title="快選其他專案用過的 Delta 料號（已發行 TIM）加入這個 TIM 清單" onClick=${() => TIM.ui.openReleasedPicker(p.id, visible.length ? visible[visible.length - 1].location_id : null)}><${Icon} name="released" /> 從已發行 TIM 新增</button>
         <span class="field-label" style="margin-left:6px">欄位</span>
         <div class="seg">
-          ${[['mech', '機構'], ['thermal', '熱'], ['supply', '供應'], ['trace', '追溯']].map(([k, l]) =>
+          ${[['mech', '機構'], ['supply', '供應'], ['trace', '追溯']].map(([k, l]) =>
             html`<button class=${groups[k] ? 'on' : ''} onClick=${() => setGroups(Object.assign({}, groups, { [k]: !groups[k] }))}>${l}</button>`)}
         </div>
         <div class="hide-menu" ref=${panelRef}>
@@ -786,7 +779,7 @@
                   const next = visible[r + 1];
                   const sig = [JSON.stringify(it), ctx.mat ? ctx.mat.id + ctx.mat.updated_at + ctx.mat.rev : '', libSig, hasViews ? placed[it.id] || 0 : '',
                     r, next ? next.id + next.location_id : '', i === 0 ? loc.id + loc.name + loc.color + rows.length : '',
-                    openId === it.id, dragRow.current === it.id, !!isDrop, rowRange, ro, colsKey, dtWarn, setSig].join('|');
+                    openId === it.id, dragRow.current === it.id, !!isDrop, rowRange, ro, colsKey, setSig].join('|');
                   return html`<${GridRow} key=${it.id} sig=${sig} render=${() => html`
                     <tr data-id=${it.id} class=${cx(openId === it.id && 'sel-row', it.status === 'obsolete' && 'row-obsolete', dragRow.current === it.id && 'dragging', isDrop && 'drop-before')}
                       onDragOver=${e => onDragOverRow(e, it)}>

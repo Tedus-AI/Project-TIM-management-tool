@@ -132,7 +132,7 @@
                 <span class="msg">${c.msg}</span>
                 ${c.item_id ? html`<${Icon} name="chevR" size=${14} class="muted" />` : null}
               </div>`)}
-            </div>` : html`<div class="empty"><h3>${checks.length ? '此分類沒有項目' : '沒有待處理事項'}</h3><p>檢核涵蓋：編號重複、料號衝突、壓縮率、單一來源、位置圖片數、材料 AVL / EOL、拆機驗證、溫升估算等。</p></div>`}
+            </div>` : html`<div class="empty"><h3>${checks.length ? '此分類沒有項目' : '沒有待處理事項'}</h3><p>檢核涵蓋：編號重複、料號衝突、壓縮率、壓力（過壓）、單一來源、位置圖片數、材料 AVL / EOL、拆機驗證等。</p></div>`}
           </div>
         </div>
       </div>

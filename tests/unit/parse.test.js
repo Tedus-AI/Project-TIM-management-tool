@@ -39,10 +39,10 @@ test('parseCovered: multiplier forms', () => {
 });
 
 test('mergeCovered keeps extra fields on rename and qty change', () => {
-  const ex = [{ id: 'a', part: 'BUCK-B', qty: 4, power_w: 1.2, refdes: 'U1' }, { id: 'b', part: 'LDO-A', qty: 2, power_w: 0.5 }];
+  const ex = [{ id: 'a', part: 'BUCK-B', qty: 4, pkg_l: 4, refdes: 'U1' }, { id: 'b', part: 'LDO-A', qty: 2, pkg_l: 3 }];
   const renamed = parse.mergeCovered(ex, [{ part: 'BUCK-B2', qty: 4 }, { part: 'LDO-A', qty: 3 }]);
-  assert.equal(renamed[0].id, 'a'); assert.equal(renamed[0].part, 'BUCK-B2'); assert.equal(renamed[0].power_w, 1.2);
-  assert.equal(renamed[1].qty, 3); assert.equal(renamed[1].power_w, 0.5);
+  assert.equal(renamed[0].id, 'a'); assert.equal(renamed[0].part, 'BUCK-B2'); assert.equal(renamed[0].pkg_l, 4);
+  assert.equal(renamed[1].qty, 3); assert.equal(renamed[1].pkg_l, 3);
   const removed = parse.mergeCovered(ex, [{ part: 'LDO-A', qty: 2 }]);
   assert.equal(removed.length, 1); assert.equal(removed[0].id, 'b');
   const added = parse.mergeCovered(ex, [{ part: 'LDO-A', qty: 2 }, { part: 'BUCK-B', qty: 4 }, { part: 'NEW1', qty: 1 }]);
@@ -51,25 +51,25 @@ test('mergeCovered keeps extra fields on rename and qty change', () => {
 
 test('mergeCovered: component data follows its name when the order changes', () => {
   const ex = [
-    { id: 'a', part: 'PLL-4368', refdes: 'U201', qty: 1, power_w: 0.9, pkg_l: 7 },
-    { id: 'b', part: 'MIX-1139', refdes: 'U202,U203', qty: 2, power_w: 0.6, pkg_l: 5 },
-    { id: 'c', part: 'LDO-A', refdes: 'U204', qty: 1, power_w: 0.3, pkg_l: 3 },
+    { id: 'a', part: 'PLL-4368', refdes: 'U201', qty: 1, pkg_l: 7 },
+    { id: 'b', part: 'MIX-1139', refdes: 'U202,U203', qty: 2, pkg_l: 5 },
+    { id: 'c', part: 'LDO-A', refdes: 'U204', qty: 1, pkg_l: 3 },
   ];
-  const ids = text => parse.mergeCovered(ex, parse.parseCovered(text)).map(c => [c.part, c.qty, ['a', 'b', 'c'].includes(c.id) ? c.id : 'new', c.power_w]);
-  assert.deepEqual(ids('mix-1139*2, PLL-4368, LDO-A'), [['mix-1139', 2, 'b', 0.6], ['PLL-4368', 1, 'a', 0.9], ['LDO-A', 1, 'c', 0.3]]);
+  const ids = text => parse.mergeCovered(ex, parse.parseCovered(text)).map(c => [c.part, c.qty, ['a', 'b', 'c'].includes(c.id) ? c.id : 'new', c.pkg_l]);
+  assert.deepEqual(ids('mix-1139*2, PLL-4368, LDO-A'), [['mix-1139', 2, 'b', 5], ['PLL-4368', 1, 'a', 7], ['LDO-A', 1, 'c', 3]]);
   // swapped and renamed in place: the one left over at the same position is the renamed one
-  assert.deepEqual(ids('LDO-A, MIX-1140*2, PLL-4368'), [['LDO-A', 1, 'c', 0.3], ['MIX-1140', 2, 'b', 0.6], ['PLL-4368', 1, 'a', 0.9]]);
+  assert.deepEqual(ids('LDO-A, MIX-1140*2, PLL-4368'), [['LDO-A', 1, 'c', 3], ['MIX-1140', 2, 'b', 5], ['PLL-4368', 1, 'a', 7]]);
   // first one removed, another added at the end: not a rename, starts without data
-  assert.deepEqual(ids('MIX-1139*2, LDO-A, NEW-1'), [['MIX-1139', 2, 'b', 0.6], ['LDO-A', 1, 'c', 0.3], ['NEW-1', 1, 'new', null]]);
+  assert.deepEqual(ids('MIX-1139*2, LDO-A, NEW-1'), [['MIX-1139', 2, 'b', 5], ['LDO-A', 1, 'c', 3], ['NEW-1', 1, 'new', null]]);
   // the same part twice: by position first, then by quantity
-  const twin = [{ id: 'a', part: 'DDR', qty: 2, power_w: 1 }, { id: 'b', part: 'DDR', qty: 3, power_w: 2 }];
+  const twin = [{ id: 'a', part: 'DDR', qty: 2, pkg_l: 13 }, { id: 'b', part: 'DDR', qty: 3, pkg_l: 8 }];
   assert.deepEqual(parse.mergeCovered(twin, parse.parseCovered('DDR*3, DDR*3')).map(c => c.id), ['a', 'b']);
   assert.deepEqual(parse.mergeCovered(twin, parse.parseCovered('DDR*3')).map(c => c.id), ['b']);
 });
 
 test('mergeCovered: a row named only by its RefDes is edited in the RefDes', () => {
-  const ex = [{ id: 'a', part: '', refdes: 'LDO-A', qty: 1, power_w: 5 }];
-  const one = text => { const c = parse.mergeCovered(ex, parse.parseCovered(text))[0]; return [c.id, c.part, c.refdes, c.qty, c.power_w]; };
+  const ex = [{ id: 'a', part: '', refdes: 'LDO-A', qty: 1, pkg_l: 5 }];
+  const one = text => { const c = parse.mergeCovered(ex, parse.parseCovered(text))[0]; return [c.id, c.part, c.refdes, c.qty, c.pkg_l]; };
   assert.deepEqual(one('LDO-A*2'), ['a', '', 'LDO-A', 2, 5]);
   assert.deepEqual(one('LDO-B'), ['a', '', 'LDO-B', 1, 5]);
 });

@@ -46,10 +46,6 @@ test('設計間距 (pedestal → component top) ± tolerance + component height 
   assert.match(calc.compressionCheck(t2, mat, settings).msgs.join('\n'), /9\.85 mm ≥ 厚度 2\.5 mm（DDR）/);
   t2.gap_flat = false;
   assert.equal(calc.compressionCheck(t2, mat, settings).status, 'ok');
-  // per-component thermal thickness
-  const th = calc.thermalEstimate(schema.newItem({ size: { l: 10, w: 10, t: 2.5 }, gap_flat: true, gap_design: { nom: 1 },
-    covered: [schema.newCovered({ h_nom: 1, power_w: 1 }), schema.newCovered({ h_nom: 2, power_w: 1 })] }), mat);
-  near(th.rows[0].R / th.rows[1].R, 2 / 1);   // t_c 2.0 vs 1.0 mm
   // earlier saved format (PCB → pedestal height) converts to the same gaps — one pedestal height, so flat
   const old = schema.normalizeItem({ mech: { nom: 2.7, plus: 0.1, minus: 0.1 }, covered: [{ h_min: 1.1, h_nom: 1.2, h_max: 1.3 }] });
   assert.deepEqual(old.gap_design, { nom: 1.5, plus: 0.1, minus: 0.1 });

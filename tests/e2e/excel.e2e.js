@@ -40,7 +40,7 @@ module.exports = [
       await d.saveAs(file);
       assert.match(d.suggestedFilename(), /^DEMO-RRU_n78.*_TIM_DVT_\d{8}\.xlsx$/);
       const z = zipSummary(file);
-      assert.deepEqual(z.sheets, ['TIM List', 'Components', '2nd Source', 'Gap & Thermal', 'Pressure', 'Changelog', 'Project']);
+      assert.deepEqual(z.sheets, ['TIM List', 'Components', '2nd Source', 'Gap & Compression', 'Pressure', 'Changelog', 'Project']);
       assert.equal(z.media.length, 2, 'both placement drawings embedded');
       // side by side without overlapping, even where Excel draws a width unit with fewer pixels than the
       // picture scales by (125 % display scaling: ~6.4 px per unit of a 96-DPI picture)
@@ -60,13 +60,16 @@ module.exports = [
         await wb.xlsx.load(buf.buffer);
         const ws = wb.getWorksheet('TIM List');
         const row = r => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(c => ws.getCell(r, c).text);
-        return { head: row(1), first: row(2), a8: row(10), single: ws.getCell(2, 11).fill.fgColor.argb, rot: ws.getCell(2, 1).alignment.textRotation };
+        const heads = n => wb.getWorksheet(n).getRow(1).values.slice(1);
+        return { head: row(1), first: row(2), a8: row(10), comp: heads('Components'), gap: heads('Gap & Compression'), single: ws.getCell(2, 11).fill.fgColor.argb, rot: ws.getCell(2, 1).alignment.textRotation };
       }, b64);
       // the existing Excel's columns with the TIM 清單's names: k after Model, Note → 覆蓋元件
       assert.deepEqual(cells.head, ['Location', 'Item', 'Used On', 'Vendor', 'Model', 'k (W/m·K)', 'Size', "Q'ty", 'Delta Part No.', '覆蓋元件', '2nd source']);
       assert.deepEqual(cells.first, ['Bottom Case', 'A1-1', 'RF', 'Vendor-A', 'AbsorbPad AX', '1.6', '51.5*9*3', '4', 'DEMO-0001', 'PAD-2601*4', 'Vendor-A only source']);
       assert.equal(cells.a8[1], 'A8'); assert.equal(cells.a8[2], 'PWR/DDR'); assert.equal(cells.a8[5], '7.5'); assert.equal(cells.a8[10], 'Vendor-C TP-750');
       assert.equal(cells.single, 'FFF9CBF0', 'single-source cell is pink');
+      assert.deepEqual(cells.comp, ['Item', 'Location', 'Part', 'RefDes', 'Qty', 'Category', 'Load type', 'Pkg L*W (mm)', 'Note']);
+      assert.deepEqual(cells.gap.slice(-4), ['Pressure max (psi)', 'Judge', 'Area (mm²)', 'Remarks']);
       assert.equal(cells.rot, 90);
     },
   },
@@ -105,7 +108,7 @@ module.exports = [
           const head = []; for (let c = 1; c <= 14; c++) head.push(ws.getCell(1, c).text);
           const items = []; for (let r = 2; r <= 30; r++) { const t = ws.getCell(r, 2).text; if (/^A\d/.test(t)) items.push(t); }
           const col = (name, key) => { const w = wb.getWorksheet(name); const out = []; w.eachRow((row, i) => { if (i > 1) out.push(row.getCell(key).text); }); return out; };
-          return { head, items, pink: ws.getCell(2, head.indexOf('2nd source') + 1).fill.fgColor.argb, comp: col('Components', 1), gap: col('Gap & Thermal', 1), below: [0, 1, 2, 3].map(i => ws.getCell(items.length + 2 + i, 1).text) };
+          return { head, items, pink: ws.getCell(2, head.indexOf('2nd source') + 1).fill.fgColor.argb, comp: col('Components', 1), gap: col('Gap & Compression', 1), below: [0, 1, 2, 3].map(i => ws.getCell(items.length + 2 + i, 1).text) };
         }, b64);
       };
       let x = await exportXlsx(true);

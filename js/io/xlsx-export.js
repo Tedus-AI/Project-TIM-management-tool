@@ -13,8 +13,6 @@
     { key: 'gap', header: 'Gap min/nom/max (mm)', width: 18, get: (c) => { const g = c.comp.gap || calc.gapInfo(c.it); return fmtTriple(g.min, g.nom, g.max); } },
     { key: 'comp', header: 'Compression (%)', width: 15, get: (c) => c.comp.status === 'na' ? '' : util.fmt(c.comp.min, 1) + ' ~ ' + util.fmt(c.comp.max, 1) },
     { key: 'pressure', header: 'Pressure max (psi)', width: 13, get: (c) => c.comp.pressure ? (c.comp.pressure.beyond ? '> ' : '') + util.fmt(c.comp.pressure.psi, 1) : '' },
-    { key: 'power', header: 'P_TIM (W/pc max)', width: 13, get: (c) => { const ps = c.it.covered.map(calc.timPower).filter(Number.isFinite); return ps.length ? util.round(Math.max.apply(null, ps), 3) : null; }, num: true },
-    { key: 'dt', header: 'ΔT_TIM (°C)', width: 11, get: (c) => c.th.dt_max === null ? null : util.round(c.th.dt_max, 2), num: true },
     { key: 'price', header: 'Unit price', width: 10, get: (c) => c.it.price.unit, num: true },
     { key: 'subtotal', header: 'Subtotal', width: 10, get: (c) => calc.itemCost(c.it), num: true },
     { key: 'vendor_pn', header: 'Vendor P/N', width: 16, get: (c) => c.it.vendor_pn },
@@ -75,7 +73,7 @@
       rows: items.filter(it => it.location_id === loc.id).map(it => {
         const mat = calc.materialOf(db, it);
         const eff = calc.effective(it, mat);
-        const ctx = { it, eff, comp: calc.compressionCheck(it, mat, db.settings), th: calc.thermalEstimate(it, mat), placed: placed[it.id] || 0 };
+        const ctx = { it, eff, comp: calc.compressionCheck(it, mat, db.settings), placed: placed[it.id] || 0 };
         return {
           it,
           risk: calc.sourceRisk(it),
@@ -209,8 +207,8 @@
     // Components
     const comp = [];
     const loadLabel = v => { const t = schema.loadType(v); return t ? t.label : '未指定'; };
-    items.forEach(it => it.covered.forEach(c => comp.push([it.item_no, locName(it), c.part, c.refdes, c.qty, c.cat, loadLabel(c.load_type), c.power_w, c.top_pct == null ? 100 : c.top_pct, calc.timPower(c), c.pkg_l != null && c.pkg_w != null ? c.pkg_l + '*' + c.pkg_w : '', c.note])));
-    addSheet(wb, 'Components', ['Item', 'Location', 'Part', 'RefDes', 'Qty', 'Category', 'Load type', 'Power (W/pc)', 'Top-side %', 'P_TIM (W/pc)', 'Pkg L*W (mm)', 'Note'], comp, [8, 13, 20, 18, 6, 9, 18, 11, 10, 11, 12, 30]);
+    items.forEach(it => it.covered.forEach(c => comp.push([it.item_no, locName(it), c.part, c.refdes, c.qty, c.cat, loadLabel(c.load_type), c.pkg_l != null && c.pkg_w != null ? c.pkg_l + '*' + c.pkg_w : '', c.note])));
+    addSheet(wb, 'Components', ['Item', 'Location', 'Part', 'RefDes', 'Qty', 'Category', 'Load type', 'Pkg L*W (mm)', 'Note'], comp, [8, 13, 20, 18, 6, 9, 18, 12, 30]);
 
     // 2nd source
     const src = [];
@@ -223,7 +221,7 @@
     });
     addSheet(wb, '2nd Source', ['Item', 'Primary', 'Delta P/N', '2nd Vendor', '2nd Model', 'MPN', '2nd Delta P/N', 'Status', 'Note', 'Risk', 'Strategy'], src, [8, 24, 14, 14, 16, 14, 14, 9, 14, 10, 26]);
 
-    // Gap & thermal
+    // Gap & compression
     const JUDGE = { na: '', ok: 'OK', warn: 'Warning', error: 'Fail' };
     const r1 = v => (v == null ? null : util.round(v, 1));
     const psi = r => (r ? (r.beyond ? '> ' : '') + util.fmt(r.psi, 1) : '');
@@ -231,18 +229,17 @@
     items.forEach(it => {
       const mat = calc.materialOf(db, it);
       const cc = calc.compressionCheck(it, mat, db.settings);
-      const th = calc.thermalEstimate(it, mat);
       const g = cc.gap || calc.gapInfo(it);
       gt.push([it.item_no, it.size.t, it.gap_design.nom, it.gap_design.plus, it.gap_design.minus, (g.source === 'stack' && g.flat ? '設計間距（同一平面）' : { stack: '設計間距', manual: '手動' }[g.source]) || '',
         g.min, g.nom, g.max, r1(cc.min), r1(cc.nom), r1(cc.max),
         cc.rec ? cc.rec.min + ' (' + { item: '手動', generic: '預設' }[cc.rec.source] + ')' : '', psi(cc.pressure),
-        JUDGE[cc.status], th.k, r1(th.area), th.R_pad == null ? null : util.round(th.R_pad, 3), th.dt_max == null ? null : util.round(th.dt_max, 2), cc.msgs.concat(cc.notes).join('；')]);
+        JUDGE[cc.status], r1(calc.padArea(it)), cc.msgs.concat(cc.notes).join('；')]);
       cc.comps.forEach(r => prs.push([it.item_no, r.part, r.refdes, loadLabel(r.loadType), r.h ? r.h.min : null, r.h ? r.h.nom : null, r.h ? r.h.max : null,
         r.gap.min, r.gap.nom, r.gap.max, r1(r.cMin), r1(r.cMax), psi(r.pMin), psi(r.pMax), r1(r.force),
         r.exempt ? '不需' : r.allow ? r.allow.value + ' ' + r.allow.unit : '', r.allow && r.allow.psi != null ? r1(r.allow.psi) : null, r.ratio == null ? null : util.round(r.ratio, 0), r.exempt ? '不檢核' : JUDGE[r.status], r.msg]));
     });
-    addSheet(wb, 'Gap & Thermal', ['Item', 'T (mm)', 'Design gap', 'Gap tol +', 'Gap tol −', 'Gap source', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp nom %', 'Comp max %', 'Min comp %', 'Pressure max (psi)', 'Judge', 'k', 'Area (mm²)', 'R_TIM (°C/W)', 'ΔT max (°C)', 'Remarks'],
-      gt, [8, 7, 9, 7, 7, 10, 8, 8, 8, 10, 10, 10, 13, 14, 9, 7, 10, 11, 11, 50]);
+    addSheet(wb, 'Gap & Compression', ['Item', 'T (mm)', 'Design gap', 'Gap tol +', 'Gap tol −', 'Gap source', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp nom %', 'Comp max %', 'Min comp %', 'Pressure max (psi)', 'Judge', 'Area (mm²)', 'Remarks'],
+      gt, [8, 7, 9, 7, 7, 10, 8, 8, 8, 10, 10, 10, 13, 14, 9, 10, 50]);
     if (prs.length) {
       addSheet(wb, 'Pressure', ['Item', 'Component', 'RefDes', 'Load type', 'H min', 'H nom', 'H max', 'Gap min', 'Gap nom', 'Gap max', 'Comp min %', 'Comp max %', 'Pressure min (psi)', 'Pressure max (psi)', 'Force max (N)', 'Allowable', 'Allowable (psi)', 'Ratio %', 'Judge', 'Remarks'],
         prs, [8, 16, 12, 18, 7, 7, 7, 8, 8, 8, 10, 10, 13, 13, 11, 12, 12, 8, 9, 50]);

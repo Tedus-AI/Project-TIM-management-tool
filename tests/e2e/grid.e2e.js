@@ -90,9 +90,9 @@ module.exports = [
       await typeInto(4, COL.covered, 'LDO-7172*2, BUCK-8627*4, NEWPART*3');
       const a4 = await item(page, 'A4');
       assert.deepEqual(a4.covered.map(c => [c.part, c.qty]), [['LDO-7172', 2], ['BUCK-8627', 4], ['NEWPART', 3]]);
-      assert.equal(a4.covered[0].power_w, 0.5, 'existing component keeps its power');
+      assert.equal(a4.covered[0].pkg_l, 3, 'existing component keeps its package size');
       // changing the order moves the data along with the part number
-      const seen = c => [c.part, c.qty, c.refdes, c.power_w, c.pkg_l];
+      const seen = c => [c.part, c.qty, c.refdes, c.pkg_l, c.pkg_w];
       const before = (await item(page, 'A2')).covered.map(seen);
       await typeInto(2, COL.covered, 'MIX-1139*2, PLL-4368');
       assert.deepEqual((await item(page, 'A2')).covered.map(seen), before.slice().reverse());

@@ -61,11 +61,10 @@
     const st = TIM.store;
     const db = st.db;
     const [sort, setSort] = usePref('an_sort', 'item');
-    const dtWarn = db.settings.dt_warn || 10;
 
     const rows = useMemo(() => calc.orderedItems(p).filter(it => it.status !== 'obsolete').map(it => {
       const mat = calc.materialOf(db, it);
-      return { it, mat, eff: calc.effective(it, mat), cc: calc.compressionCheck(it, mat, db.settings), th: calc.thermalEstimate(it, mat), loc: calc.locationOf(p, it) };
+      return { it, mat, eff: calc.effective(it, mat), cc: calc.compressionCheck(it, mat, db.settings), loc: calc.locationOf(p, it) };
     }), [st.version, p.id]);
 
     const withComp = rows.filter(r => r.cc.status !== 'na');
@@ -86,12 +85,6 @@
     const hi = Math.max(50, Math.ceil((Math.max.apply(null, withComp.map(r => r.cc.max).concat([0])) + 5) / 10) * 10);   // shared axis
     const counts = { ok: 0, warn: 0, error: 0 };
     withComp.forEach(r => { counts[r.cc.status]++; });
-
-    const thermal = [];
-    rows.forEach(r => r.th.rows.forEach(t => { if (t.dT != null) thermal.push(Object.assign({ item: r.it, k: r.th.k, t_c: r.th.t_c, t_src: r.th.t_src }, t)); }));
-    thermal.sort((a, b) => b.dT - a.dT);
-    const dtMax = thermal.length ? thermal[0].dT : 0;
-    const noPower = rows.filter(r => !r.th.rows.some(t => t.power != null)).length;
 
     const th = (key, label, cls) => html`<th class=${cx('an-sortable', cls)} onClick=${() => setSort(key)}>${label}${sort === key ? ' ▾' : ''}</th>`;
 
@@ -150,33 +143,6 @@
         ${missing.length ? html`<div class="panel panel-pad mt12" style="font-size:12px">
           <b>缺間隙資料：</b> ${missing.map((r, i) => html`${i ? '、' : ''}<a href=${'#/p/' + p.id + '/bom/' + r.it.id}>${r.it.item_no || '(未編號)'}</a>`)}
         </div>` : null}
-      </div>
-
-      <div class="section">
-        <div class="section-head">
-          <div class="section-title">TIM 溫升估算排行</div>
-          <div class="section-sub">每顆元件經過 TIM 的溫升 ΔT = P_TIM × R（P_TIM = 功耗 × 頂面 %）· 門檻 ${dtWarn} °C（可在設定修改）${noPower ? ' · ' + noPower + ' 個 Item 未填功耗' : ''}</div>
-          <div class="right"><${InfoDot}><div class="formula">R = t<sub>c</sub>[mm] × 1000 / (k × A<sub>eff</sub>[mm²])，ΔT = P<sub>TIM</sub> × R<br/>P<sub>TIM</sub> = 單顆功耗 × 頂面散熱比例（空白 = 100%）<br/>t<sub>c</sub> = min(間隙 nom, T)（公差疊加時用各元件自己的間隙）；A<sub>eff</sub> = min(pad, 元件頂面)<br/>bulk k 估算，不含接觸 / 擴散熱阻，用於找出「TIM 本身是瓶頸」的位置。</div></${InfoDot}></div>
-        </div>
-        ${thermal.length ? html`<div class="tbl-wrap"><table class="tbl an-table">
-          <thead><tr><th>Item</th><th>元件</th><th class="r">功耗 W</th><th class="r">頂面 %</th><th class="r">P_TIM W</th><th class="r">k</th><th class="r">t_c mm</th><th class="r">A_eff mm²</th><th class="r">R °C/W</th><th style="min-width:260px">ΔT °C</th></tr></thead>
-          <tbody>${thermal.map((t, i) => {
-            const hot = t.dT >= dtWarn;
-            return html`<tr key=${i} class="clickable" onClick=${() => go('p/' + p.id + '/bom/' + t.item.id)}>
-              <td class="mono"><b>${t.item.item_no}</b></td>
-              <td class="mono">${t.part}${t.refdes ? html` <span class="muted">${t.refdes}</span>` : null}</td>
-              <td class="r mono">${util.fmt(t.power_total, 2)}</td><td class="r mono">${t.top_pct == null ? html`<span class="muted">100</span>` : util.fmt(t.top_pct, 1)}</td>
-              <td class="r mono">${util.fmt(t.power, 3)}</td><td class="r mono">${util.fmt(t.k, 2)}</td>
-              <td class="r mono" title=${t.t_src === 'thickness' ? '無間隙資料，用未壓縮厚度（保守）' : ''}>${util.fmt(t.t_c, 3)}${t.t_src === 'thickness' ? '*' : ''}</td>
-              <td class="r mono">${util.fmt(t.area, 1)}</td><td class="r mono">${util.fmt(t.R, 3)}</td>
-              <td><div class="dt-bar" title=${util.fmt(t.dT, 2) + ' °C'}>
-                <i class=${hot ? 'hot' : ''} style=${{ width: Math.max(1, t.dT / Math.max(dtMax, dtWarn) * 180) + 'px', borderRadius: '0 4px 4px 0' }}></i>
-                <span class="mono">${util.fmt(t.dT, 2)}</span>${hot ? html`<span class="tag tag-warn">! ≥ ${dtWarn}</span>` : null}
-              </div></td>
-            </tr>`;
-          })}</tbody>
-        </table></div>
-        <div class="muted" style="font-size:11px;margin-top:6px">* = 無間隙資料，以未壓縮厚度計算（偏保守）。</div>` : html`<div class="empty"><h3>還沒有可估算的元件</h3><p>需要：材料 k 值（連結材料庫）、TIM 厚度 / 間隙、覆蓋元件的單顆功耗。</p></div>`}
       </div>
     </div>`;
   }

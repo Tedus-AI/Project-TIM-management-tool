@@ -119,9 +119,9 @@ module.exports = [
       assert.deepEqual(heads.slice(0, 6), ['item_no', 'used_on', 'vendor', 'model', 'k', 'size']);
       assert.match(await page.locator('table.grid thead th[data-col="covered"]').innerText(), /^覆蓋元件/);
       assert.ok(!/Note/.test(await page.locator('table.grid thead').innerText()));
-      // 熱 group shown, Delta P/N hidden → the PDF list has exactly those columns, in the grid order
+      // 機構 group shown, Delta P/N hidden → the PDF list has exactly those columns, in the grid order
       await page.evaluate(() => {
-        localStorage.setItem('tim_pref_bom_groups', JSON.stringify({ mech: false, thermal: true, supply: false, trace: false }));
+        localStorage.setItem('tim_pref_bom_groups', JSON.stringify({ mech: true, thermal: true, supply: false, trace: false }));
         localStorage.setItem('tim_pref_bom_hidden_cols', JSON.stringify(['delta_pn']));
       });
       const list = await page.evaluate(() => {
@@ -134,7 +134,7 @@ module.exports = [
           a5: Array.from(rowOf('A5').children).map(td => td.textContent), gridCols: h.gridCols, labels: h.colLabels,
           a5covered: TIM.parse.formatCovered(p.items.find(i => i.item_no === 'A5').covered) };
       });
-      assert.deepEqual(list.heads, ['Location', 'Item', 'Used On', 'Vendor', 'Model', 'k', 'Size', "Q'ty", '覆蓋元件', '2nd source', '型態', '狀態', '面積', 'P_TIM', 'R_TIM', 'ΔT max']);
+      assert.deepEqual(list.heads, ['Location', 'Item', 'Used On', 'Vendor', 'Model', 'k', 'Size', "Q'ty", '覆蓋元件', '2nd source', '型態', '狀態', 'Gap min', 'Gap nom', 'Gap max', '壓縮率', '壓力 max', '面積']);
       assert.deepEqual([list.gridCols, list.labels], [['delta_pn'], ['Delta P/N']]);
       assert.ok(list.a5covered && list.a5.includes(list.a5covered), 'covered components printed: ' + list.a5.join(' | '));
       assert.ok(list.a5.includes('7.5'), 'k of the linked material: ' + list.a5.join(' | '));

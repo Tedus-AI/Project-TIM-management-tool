@@ -131,11 +131,11 @@ test('corrupt or foreign file → read-only, never overwritten', async () => {
   addProject(a, 'X');
   await a.flush();
   file.file.text = '{"thermal_reports": {}}';
-  a.mutateDb(db => { db.settings.dt_warn = 5; }, { settings: true });
+  a.mutateDb(db => { db.settings.pressure_warn_pct = 75; }, { settings: true });
   await a.flush();
   assert.equal(a.readonly, true);
   assert.equal(file.file.text, '{"thermal_reports": {}}');
-  assert.equal(a.mutateDb(db => { db.settings.dt_warn = 6; }, { settings: true }), false);
+  assert.equal(a.mutateDb(db => { db.settings.pressure_warn_pct = 70; }, { settings: true }), false);
 });
 
 test('edit during an in-flight save is not lost and does not clobber remote edits', async () => {

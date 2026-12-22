@@ -184,7 +184,6 @@
     // by pressure (material pressure–deflection curve vs the component's allowable load), not by a % limit.
     generic_comp: { pad: { min: 10 }, absorber: { min: 10 }, pcm: null, graphite: null, tape: null, other: null },
     pressure_warn_pct: 80, // % of a component's allowable pressure → Warning (above 100 % → Fail)
-    dt_warn: 10,           // °C — TIM temperature rise worth flagging
     currency: 'USD',
   };
 
@@ -318,8 +317,9 @@
     return Object.assign(it, fields || {});
   }
 
+  // power_w / top_pct of earlier databases (used by the removed thermal estimate) are kept as stored, not shown.
   function newCovered(fields) {
-    return Object.assign({ id: util.uid('cov'), part: '', refdes: '', qty: 1, cat: '', power_w: null, top_pct: null, pkg_l: null, pkg_w: null,
+    return Object.assign({ id: util.uid('cov'), part: '', refdes: '', qty: 1, cat: '', pkg_l: null, pkg_w: null,
       h_min: null, h_nom: null, h_max: null,   // component height (package drawing min / nom / max), mm
       p_allow: null, p_unit: 'psi',            // allowable load on the component top (pressure or force, see P_UNITS)
       load_type: '',                           // 受壓類型 (LOAD_TYPES): '' = 未指定 → checked when p_allow is filled
@@ -398,7 +398,7 @@
     o.qty = numOrNull(o.qty);
     o.covered = (Array.isArray(o.covered) ? o.covered : []).map(c => {
       const n = newCovered(isObj(c) ? c : {});
-      n.qty = numOrNull(n.qty); n.power_w = numOrNull(n.power_w); n.top_pct = numOrNull(n.top_pct);
+      n.qty = numOrNull(n.qty);
       n.pkg_l = numOrNull(n.pkg_l); n.pkg_w = numOrNull(n.pkg_w);
       n.h_min = numOrNull(n.h_min); n.h_nom = numOrNull(n.h_nom); n.h_max = numOrNull(n.h_max);
       n.p_allow = numOrNull(n.p_allow);

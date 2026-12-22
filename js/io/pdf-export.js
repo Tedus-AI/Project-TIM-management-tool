@@ -170,10 +170,9 @@
     const X = TIM.xlsxExport;
     const B = TIM.ui.bomInternals;
     const cols = TIM.ui.bomExportColumns(hide);
-    const dtWarn = db.settings.dt_warn || 10;
     const items = calc.orderedItems(p).filter(it => it.status !== 'obsolete');
     const flat = [];
-    p.locations.forEach(loc => items.filter(it => it.location_id === loc.id).forEach(it => flat.push({ loc, it, ctx: B.rowCtx(it, db, dtWarn) })));
+    p.locations.forEach(loc => items.filter(it => it.location_id === loc.id).forEach(it => flat.push({ loc, it, ctx: B.rowCtx(it, db) })));
     const raw = [86].concat(cols.map(c => c.width || 100));
     const total = raw.reduce((a, b) => a + b, 0);
     const fs = total > 2000 ? 7 : total > 1500 ? 8 : 9;          // many 欄位 groups shown → smaller type

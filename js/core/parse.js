@@ -79,7 +79,7 @@
 
   /**
    * Merge parsed covered tokens into existing structured entries so extra fields
-   * (RefDes, power, package size) survive a text edit. An entry is found by its name wherever it
+   * (RefDes, package size, allowable load) survive a text edit. An entry is found by its name wherever it
    * now stands (same part twice: same position first, then same quantity). What is left, with the
    * same number of entries: the one at the same position was renamed and keeps its data.
    * The name is the part number, or the RefDes of an entry without one (as formatCovered shows it).

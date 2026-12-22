@@ -45,17 +45,17 @@ module.exports = [
       await page.locator('.drawer .field:has(> label:text-is("Q\'ty（每台）")) input').fill('5');
       await page.click('#d-size button:has-text("套用 3")');
       assert.equal((await item(page, 'A2')).qty, 3);
-      // add a covered component with power and top-side fraction → thermal row appears
+      // add a covered component: package size, no power / top-side % fields, no thermal section
       await page.click('#d-cov button:has-text("新增元件")');
       const row = page.locator('#d-cov tbody tr').last();
       await row.locator('td >> nth=0 >> input').fill('NEW-IC');
-      await row.locator('td >> nth=4 >> input').fill('2');
-      await row.locator('td >> nth=5 >> input').fill('50');
-      await row.locator('td >> nth=6 >> input').fill('4');
-      await row.locator('td >> nth=7 >> input').fill('4');
-      await page.waitForSelector('#d-th td:has-text("NEW-IC")');
+      await row.locator('td >> nth=4 >> input').fill('4');
+      await row.locator('td >> nth=5 >> input').fill('4');
+      await page.waitForSelector('#d-gap .h-table td:has-text("NEW-IC")');
       const c = (await item(page, 'A2')).covered.find(x => x.part === 'NEW-IC');
-      assert.deepEqual([c.power_w, c.top_pct, c.pkg_l, c.pkg_w], [2, 50, 4, 4]);
+      assert.deepEqual([c.pkg_l, c.pkg_w, 'power_w' in c], [4, 4, false]);
+      assert.ok(!/功耗|頂面 %|熱阻|溫升|ΔT/.test(await page.locator('.drawer').innerText()), 'nothing thermal in the drawer');
+      assert.equal((await item(page, 'A2')).covered[0].power_w, 0.9, 'a power entered earlier stays in the database');
       // history shows the edits
       assert.match(await page.locator('#d-hist').innerText(), /間隙 min/);
       await page.keyboard.press('Escape');
@@ -108,8 +108,8 @@ module.exports = [
       // pressures: PLL C max 25 % → 20 psi; MIX 17.5 % → 15 psi; no allowable yet → no judgement on pressure
       assert.match(await prow(0).innerText(), /1\.5 \/ 1\.6 \/ 1\.7\t15 ~ 25\t13\.3 ~ 20\t/);
       assert.match(await prow(1).innerText(), /1\.65 \/ 1\.7 \/ 1\.75\t12\.5 ~ 17\.5\t11\.7 ~ 15\t/);
-      // numeric headers line up with their right-aligned values (component table and the thermal table)
-      const aligned = await page.evaluate(() => ['#d-gap .p-table', '#d-th .subtbl'].map(sel => {
+      // numeric headers line up with their right-aligned values (pressure table)
+      const aligned = await page.evaluate(() => ['#d-gap .p-table'].map(sel => {
         const t = document.querySelector(sel);
         return Array.from(t.querySelectorAll('thead th.r')).every((th, k) => {
           const col = Array.from(th.parentElement.children).indexOf(th);
@@ -117,7 +117,7 @@ module.exports = [
           return getComputedStyle(th).textAlign === 'right' && getComputedStyle(td).textAlign === 'right';
         });
       }));
-      assert.deepEqual(aligned, [true, true]);
+      assert.deepEqual(aligned, [true]);
       // allowable: PLL 22 psi → 91 % → Warning; MIX 10 psi → Fail
       await hrow(0).locator('td >> nth=5 >> input').fill('22');
       await hrow(1).locator('td >> nth=5 >> input').fill('10');

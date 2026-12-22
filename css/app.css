@@ -357,7 +357,6 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; wi
 }
 .grid th .th-sub { display: block; font-weight: 400; font-size: 10px; color: var(--ink-3); margin-top: -2px; }
 .grid th.grp-mech { background: #EEF2E6; }
-.grid th.grp-thermal { background: #F5EDE3; }
 .grid th.grp-supply { background: #F1EAF4; }
 .grid th.grp-trace { background: #EAF0F2; }
 .grid td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0; height: 30px; vertical-align: middle; background: var(--surface); position: relative; }
@@ -658,9 +657,6 @@ select.cell-inp { appearance: none; cursor: pointer; padding-right: 4px; }
 .an-check .p-ratio { font-size: 11px; min-width: 34px; text-align: right; }
 .an-check .p-note { font-size: 11px; }
 .an-sortable:hover { color: var(--d-600); }
-.dt-bar { display: flex; align-items: center; gap: 8px; }
-.dt-bar > i { display: block; height: 8px; background: var(--d-400); min-width: 1px; }
-.dt-bar > i.hot { background: #E39A1C; }
 
 /* ━━━ Changelog ━━━ */
 .log-kind { font-size: 10.5px; padding: 1px 6px; border-radius: 2px; background: var(--surface-2); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; }
