@@ -206,7 +206,7 @@
                 onChange=${e => props.setCol(c.key, e.target.checked)} />
               <span>${c.label}${c.sub ? html` <span class="muted">${c.sub}</span>` : null}</span></label>`)}`)}
         </div>
-        <div class="hp-foot muted">機構 / 熱 / 供應 / 追溯欄位用左邊「欄位」按鈕展開後，也可在這裡個別隱藏</div>
+        <div class="hp-foot muted">機構 / 供應 / 追溯欄位用左邊「欄位」按鈕展開後，也可在這裡個別隱藏</div>
       </div>
       <div class="hp-col">
         <div class="hp-head"><b>列（Item）</b><span class="muted">${nRows ? '隱藏 ' + nRows : '全部顯示'}</span>
@@ -819,7 +819,7 @@
         </div>
         <div class="muted" style="font-size:11px;margin-top:6px">
           方向鍵 / Tab / Enter 移動 · Shift+方向鍵或拖曳框選 · Ctrl+C 複製 · Ctrl+V 貼上（多格）· Delete 清除 · Ctrl+D 向下填滿 · Esc 復原此格 · 右鍵列號：插入 / 複製 / 移動 / 刪除
-          ${groupsOn.length ? '' : ' · 上方「欄位」可展開機構 / 熱 / 供應 / 追溯欄'}
+          ${groupsOn.length ? '' : ' · 上方「欄位」可展開機構 / 供應 / 追溯欄'}
         </div>
       </div>
       ${openId ? html`<${TIM.ui.ItemDrawer} p=${p} itemId=${openId} onClose=${() => go('p/' + p.id + '/bom')} />` : null}

@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { openWithDemo } = require('./helpers');
+const { openWithDemo, fontsSettled } = require('./helpers');
 
 const state = (page, fn, arg) => page.evaluate(fn, arg);
 const item = (page, no) => state(page, n => {
@@ -11,6 +11,7 @@ async function openBom(page) {
   await page.click('.proj-name');
   await page.click('.tab:has-text("TIM 清單")');
   await page.waitForSelector('table.grid');
+  await fontsSettled(page);
 }
 // Cell coordinates: row index in the visible order, column index in the grid model.
 const cell = (page, r, c) => page.locator('[data-cell="' + r + ',' + c + '"]');
